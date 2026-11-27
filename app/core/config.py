@@ -6,6 +6,16 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     app_name: str = "Dharmik Foods API"
     google_client_id: str = ""
+    google_maps_api_key: SecretStr = SecretStr("")
+    razorpay_key_id: str = ""
+    razorpay_key_secret: SecretStr = SecretStr("")
+    razorpay_webhook_secret: SecretStr = SecretStr("")
+    whatsapp_access_token: SecretStr = SecretStr("")
+    whatsapp_phone_number_id: str = Field(default="", pattern=r"^[0-9]*$")
+    whatsapp_otp_template: str = Field(default="", pattern=r"^[a-z0-9_]*$")
+    whatsapp_template_language: str = "en_US"
+    whatsapp_graph_version: str = Field(default="v27.0", pattern=r"^v[0-9]+\.[0-9]+$")
+    whatsapp_otp_secret: SecretStr = SecretStr("")
     google_client_secret: SecretStr = SecretStr("")
     google_redirect_uri: str = "http://localhost:3000/api/auth/google/callback"
     media_storage: Literal["local", "azure"] = "local"

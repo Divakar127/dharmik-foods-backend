@@ -149,7 +149,7 @@ def customers(q="", page=1):
     counts = {row["_id"]: row["count"] for row in db.collection("orders").aggregate([
         {"$match": {"user_id": {"$in": ids}}}, {"$group": {"_id": "$user_id", "count": {"$sum": 1}}}])} if ids else {}
     return {"items": [{"id": u["_id"], "name": u["name"], "email": u["email"], "phone": u.get("phone", ""),
-        "phone_verified": False, "created_at": u["created_at"].isoformat(), "order_count": counts.get(u["_id"], 0)} for u in docs],
+        "phone_verified": u.get("phone_verified", False), "created_at": u["created_at"].isoformat(), "order_count": counts.get(u["_id"], 0)} for u in docs],
         "total": db.collection("users").count_documents(query), "page": page, "page_size": 20}
 
 @db.guarded

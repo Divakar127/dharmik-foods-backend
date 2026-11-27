@@ -59,3 +59,35 @@ class DeliveryTests(unittest.TestCase):
         self.assertIn("641035",codes)
         self.assertNotIn("641601",codes)
         self.assertEqual(len(codes),len(preset["areas"]))
+
+    def test_post_manual_list_replaces_coverage_and_rejects_stale_saves(self):
+        path="/api/v1/warehouse/delivery"
+        self.assertEqual(self.api.post(path,json={}).status_code,401)
+        current=self.api.get(path,headers=self.staff).json()
+        body={**current,"enabled":True,"areas":[{"pincode":"641005","label":"Manual area","enabled":True}]}
+        saved=self.api.post(path,headers=self.staff,json=body)
+        self.assertEqual(saved.status_code,200,saved.text)
+        self.assertTrue(self.api.get("/api/v1/delivery/check?pincode=641005").json()["available"])
+        self.assertFalse(self.api.get("/api/v1/delivery/check?pincode=641001").json()["available"])
+        self.assertEqual(self.api.post(path,headers=self.staff,json=body).status_code,409)
+        invalid={**saved.json(),"areas":[{"pincode":"123","label":"Invalid"}]}
+        self.assertEqual(self.api.post(path,headers=self.staff,json=invalid).status_code,422)
+        duplicate={**saved.json(),"areas":body["areas"]*2}
+        self.assertEqual(self.api.post(path,headers=self.staff,json=duplicate).status_code,422)
+        cleared=self.api.post(path,headers=self.staff,json={**saved.json(),"enabled":False,"areas":[]})
+        self.assertEqual(cleared.status_code,200)
+        self.assertFalse(self.api.get("/api/v1/delivery/check?pincode=641005").json()["available"])
+        from app import commerce
+        from app.routers.commerce import OrderCreate
+        from fastapi import HTTPException
+        order=OrderCreate(address={"recipient":"Test buyer","line1":"Test delivery address","city":"Coimbatore","state":"Tamil Nadu","postal_code":"641005"},cart_version=1,quote_token="0"*64,idempotency_key=uuid4().hex,acknowledge_unpaid=True)
+        with self.assertRaises(HTTPException) as blocked:
+            commerce.create_order({"_id":uuid4().hex,"phone":"9999999999"},order)
+        self.assertEqual(blocked.exception.status_code,503)
+
+    def test_delivery_seed_does_not_grant_coverage(self):
+        from app.seed_delivery import run
+        before=self.api.get("/api/v1/warehouse/delivery",headers=self.staff).json()
+        run()
+        after=self.api.get("/api/v1/warehouse/delivery",headers=self.staff).json()
+        self.assertEqual(before,after)

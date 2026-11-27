@@ -1,7 +1,7 @@
-"""Customer identity, durable carts and immutable, unpaid billing snapshots.
+"""Customer identity, durable carts and immutable order snapshots.
 
 All collections use the same isolated DharmicFoods database as the catalog.
-No payment is collected, no stock is reserved and nothing is dispatched here.
+Payment capture and inventory allocation are handled by app.payments.
 """
 import base64
 import hashlib
@@ -19,6 +19,7 @@ from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2 import id_token
 from google.auth.exceptions import GoogleAuthError
 from pymongo import ReturnDocument
+from pymongo.errors import OperationFailure
 from app.core.config import settings
 from app import mongo_repository as db
 
@@ -29,13 +30,31 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 def initialize():
-    db.collection("users").create_index("google_sub", unique=True)
+    # Phone-only accounts have no Google subject; retain uniqueness only for Google identities.
+    indexes = db.collection("users").index_information()
+    partial = {"google_sub": {"$type": "string"}}
+    if not any(index.get("key") == [("google_sub", 1)] and index.get("unique")
+               and index.get("partialFilterExpression") == partial for index in indexes.values()):
+        # Keep the old constraint until the replacement exists; safe across startup workers.
+        db.collection("users").create_index("google_sub", name="google_subject_unique", unique=True,
+                                            partialFilterExpression=partial)
+    for name, index in indexes.items():
+        if index.get("key") == [("google_sub", 1)] and not index.get("partialFilterExpression"):
+            try:
+                db.collection("users").drop_index(name)
+            except OperationFailure as error:
+                if error.code != 27:  # Another worker may already have migrated this index.
+                    raise
+    db.collection("users").create_index("whatsapp_phone", unique=True, partialFilterExpression={"whatsapp_phone": {"$type": "string"}})
+    db.collection("otp_challenges").create_index("expires_at", expireAfterSeconds=0)
     db.collection("users").create_index("email")
     db.collection("customer_sessions").create_index("expires_at", expireAfterSeconds=0)
     db.collection("customer_sessions").create_index("user_id")
     db.collection("oauth_states").create_index("expires_at", expireAfterSeconds=0)
     db.collection("carts").create_index("expires_at", expireAfterSeconds=0)
     db.collection("orders").create_index([("user_id", 1), ("idempotency_key", 1)], unique=True)
+    db.collection("orders").create_index("gateway_order_id", unique=True,
+        partialFilterExpression={"gateway_order_id": {"$type": "string"}})
     db.collection("orders").create_index([("user_id", 1), ("created_at", -1)])
     db.collection("orders").create_index("number", unique=True)
     db.collection("auth_limits").create_index("expires_at", expireAfterSeconds=0)
@@ -86,8 +105,8 @@ def verify_google(code, saved):
         raise HTTPException(401, "Google sign-in could not be verified. Please try signing in again.") from None
 
 def public_user(user):
-    return {"id": user["_id"], "name": user["name"], "email": user["email"], "email_verified": True,
-        "phone": user.get("phone", ""), "phone_verified": False, "profile_complete": bool(user.get("phone")),
+    return {"id": user["_id"], "name": user["name"], "email": user.get("email", ""), "email_verified": user.get("email_verified", False),
+        "phone": user.get("phone", ""), "phone_verified": user.get("phone_verified", False), "profile_complete": bool(user.get("phone")),
         "created_at": user["created_at"].isoformat()}
 
 @db.guarded
@@ -116,7 +135,7 @@ def user_for(token, required=True):
     session = db.collection("customer_sessions").find_one({"_id": digest(token), "expires_at": {"$gt": now()}}) if valid_token(token) else None
     user = db.collection("users").find_one({"_id": session["user_id"]}) if session else None
     if required and not user:
-        raise HTTPException(401, "Please sign in with Google to continue")
+        raise HTTPException(401, "Please sign in to continue")
     return user
 
 @db.guarded
@@ -126,7 +145,7 @@ def logout(token):
 @db.guarded
 def update_profile(user, body):
     doc = db.collection("users").find_one_and_update({"_id": user["_id"]}, {"$set": {"name": body.name, "phone": body.phone,
-        "phone_verified": False, "updated_at": now()}}, return_document=ReturnDocument.AFTER)
+        "phone_verified": bool(user.get("phone_verified") and user.get("phone") == body.phone), "updated_at": now()}}, return_document=ReturnDocument.AFTER)
     return public_user(doc)
 
 def cart_key(user, guest_token):
@@ -149,7 +168,7 @@ def save_cart(cart, session):
     cart["expires_at"] = now() + timedelta(days=30)
     db.collection("carts").replace_one({"_id": cart["_id"]}, cart, upsert=True, session=session)
 
-def merge_guest(user, guest_token):
+def merge_guest(user, guest_token, session=None):
     def commit(session):
         guest_key = cart_key(None, guest_token)
         guest, target = load_cart(guest_key, session), load_cart(cart_key(user, ""), session)
@@ -161,7 +180,10 @@ def merge_guest(user, guest_token):
         target["items"] = [{"product_id": k, "quantity": v} for k, v in quantities.items()]
         save_cart(target, session)
         db.collection("carts").delete_one({"_id": guest_key}, session=session)
-    db.transaction(commit)
+    if session is not None:
+        commit(session)
+    else:
+        db.transaction(commit)
 
 def amount(value):
     return str(Decimal(value).quantize(Decimal("0.01")))
@@ -190,7 +212,7 @@ def quote(cart, session=None):
         "currency": "INR", "subtotal": amount(subtotal), "shipping": "0.00", "total": amount(subtotal),
         "issues": issues, "can_checkout": bool(lines) and not issues,
         "quote_token": digest(json.dumps([cart["version"], fingerprints], sort_keys=True)),
-        "billing_note": "Unpaid order summary. Shipping is free for this working model. Stock is not reserved until payment is enabled."}
+        "billing_note": "Awaiting verified payment. Shipping is free. Stock is allocated after payment capture."}
 
 @db.guarded
 def get_cart(user, token):
@@ -226,9 +248,9 @@ def create_order(user, body):
         if previous:
             return present_order(previous)
         coverage = db.collection("pages").find_one({"_id": "delivery"}, session=session)
-        if coverage and coverage.get("areas") and not coverage.get("enabled"):
+        if not coverage or not coverage.get("enabled"):
             raise HTTPException(503, "Delivery is temporarily paused. Please try again later.")
-        if coverage and coverage.get("enabled") and not any(a["pincode"] == body.address.postal_code and a.get("enabled", True) for a in coverage.get("areas", [])):
+        if not any(a["pincode"] == body.address.postal_code and a.get("enabled", False) for a in coverage.get("areas", [])):
             raise HTTPException(422, "Delivery is not available for this PIN code. Please change your delivery address.")
         cart = load_cart(cart_key(user, ""), session)
         summary = quote(cart, session)
@@ -240,7 +262,7 @@ def create_order(user, body):
         order = {"_id": uuid4().hex, "number": f"DF-{now().year}-{sequence:06d}", "user_id": user["_id"],
             "idempotency_key": body.idempotency_key, "created_at": now(), "status": "awaiting_payment", "payment_status": "unpaid",
             "fulfillment_status": "on_hold", "inventory_reserved": False, "currency": "INR",
-            "customer": {"name": user["name"], "email": user["email"], "phone": user["phone"], "phone_verified": False},
+            "customer": {"name": user["name"], "email": user.get("email", ""), "phone": user["phone"], "phone_verified": user.get("phone_verified", False)},
             "shipping_address": body.address.model_dump(), "items": [{k: v for k, v in line.items() if k not in ("stock", "available")} for line in summary["items"]],
             "subtotal": summary["subtotal"], "shipping": summary["shipping"], "total": summary["total"],
             "document_type": "unpaid_order_summary", "billing_note": summary["billing_note"]}
@@ -251,7 +273,7 @@ def create_order(user, body):
     return db.transaction(commit)
 
 def present_order(order):
-    return {**{k: v for k, v in order.items() if k not in ("_id", "user_id", "idempotency_key")},
+    return {**{k: v for k, v in order.items() if k not in ("_id", "user_id", "idempotency_key", "payment_lock", "payment_lock_until")},
         "id": order["_id"], "created_at": order["created_at"].isoformat()}
 
 @db.guarded

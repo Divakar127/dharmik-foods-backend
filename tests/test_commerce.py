@@ -27,6 +27,9 @@ class CommerceTests(unittest.TestCase):
         settings.google_client_secret = SecretStr("test-only-secret")
         cls.context = TestClient(app)
         cls.api = cls.context.__enter__()
+        # Order tests explicitly configure their served PIN; unconfigured delivery is unavailable.
+        db.collection("pages").update_one({"_id": "delivery"}, {"$set": {"enabled": True,
+            "areas": [{"pincode": "600001", "label": "QA delivery area", "enabled": True}]}})
 
     @classmethod
     def tearDownClass(cls):

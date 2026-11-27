@@ -2,7 +2,7 @@ import re
 from typing import Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from app import commerce
+from app import commerce, whatsapp_auth, payments
 from app.core.config import settings
 from app.security import require_staff
 
@@ -28,6 +28,16 @@ class Input(BaseModel):
 class GoogleCallback(Input):
     state: str = Field(min_length=43, max_length=128)
     code: str = Field(min_length=1, max_length=4096)
+    guest_token: str = Field(default="", max_length=128)
+
+class WhatsAppStart(Input):
+    phone: str = Field(pattern=r"^\+[1-9][0-9]{7,14}$")
+    consent: Literal[True]
+
+class WhatsAppVerify(Input):
+    phone: str = Field(pattern=r"^\+[1-9][0-9]{7,14}$")
+    challenge_id: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+    code: str = Field(pattern=r"^[0-9]{6}$")
     guest_token: str = Field(default="", max_length=128)
 
 class Profile(Input):
@@ -63,9 +73,52 @@ class OrderCreate(Input):
     idempotency_key: str = Field(pattern=r"^[a-zA-Z0-9_-]{20,100}$")
     acknowledge_unpaid: Literal[True]
 
+class PaymentVerification(Input):
+    razorpay_order_id: str = Field(pattern=r"^order_[A-Za-z0-9]+$")
+    razorpay_payment_id: str = Field(pattern=r"^pay_[A-Za-z0-9]+$")
+    razorpay_signature: str = Field(pattern=r"^[a-fA-F0-9]{64}$")
+
+@router.get("/payments/config")
+def payment_config():
+    return payments.config()
+
+@router.post("/orders/{ident}/payment")
+def start_payment(ident: str, current=Depends(user)):
+    return payments.start(current, ident)
+
+@router.post("/orders/{ident}/payment/verify")
+def verify_payment(ident: str, body: PaymentVerification, current=Depends(user)):
+    return payments.verify(current, ident, body.razorpay_order_id, body.razorpay_payment_id, body.razorpay_signature)
+
+@router.post("/orders/{ident}/payment/status")
+def payment_status(ident: str, current=Depends(user)):
+    return payments.reconcile(current, ident)
+
+@router.post("/payments/razorpay/webhook")
+async def payment_webhook(request: Request):
+    raw = bytearray()
+    async for part in request.stream():
+        raw.extend(part)
+        if len(raw) > 262144:
+            raise HTTPException(413, "Webhook payload too large")
+    # Database and HTTP work runs in FastAPI's thread pool.
+    from starlette.concurrency import run_in_threadpool
+    return await run_in_threadpool(payments.webhook, bytes(raw), request.headers.get("x-razorpay-signature", ""))
+
 @router.get("/auth/config")
 def auth_config():
-    return {"google_configured": commerce.google_configured(), "phone_verification_enabled": False}
+    return {"google_configured": commerce.google_configured(), "whatsapp_configured": whatsapp_auth.configured(),
+            "phone_verification_enabled": whatsapp_auth.configured()}
+
+@router.post("/auth/whatsapp/start")
+def whatsapp_start(body: WhatsAppStart, request: Request):
+    commerce.limit_auth(request.client.host if request.client else "unknown")
+    return whatsapp_auth.start(body.phone)
+
+@router.post("/auth/whatsapp/verify")
+def whatsapp_verify(body: WhatsAppVerify, request: Request):
+    commerce.limit_auth(request.client.host if request.client else "unknown")
+    return whatsapp_auth.verify(body.phone, body.challenge_id, body.code, body.guest_token)
 
 @router.post("/auth/google/start")
 def google_start(request: Request):

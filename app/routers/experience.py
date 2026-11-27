@@ -1,5 +1,8 @@
-from fastapi import APIRouter, Depends, Query, UploadFile, HTTPException
-from app import experience, repository, delivery
+from fastapi import APIRouter, Depends, Query, UploadFile, HTTPException, Request
+from pydantic import Field
+from datetime import timedelta
+from pymongo import ReturnDocument
+from app import experience, repository, delivery, locations, commerce, mongo_repository as db
 from app.core.config import settings
 from app.security import require_staff
 
@@ -12,6 +15,40 @@ router = APIRouter(tags=["Store experience"], dependencies=[Depends(mongo_only)]
 @router.get("/delivery/check")
 def check_delivery(pincode: str = Query(pattern=r"^[1-9][0-9]{5}$")):
     return delivery.check(pincode)
+
+@db.guarded
+def location_limit(request: Request):
+    now=commerce.now()
+    key="locations:"+commerce.digest(request.client.host if request.client else "unknown")+":"+str(int(now.timestamp())//600)
+    record=db.collection("auth_limits").find_one_and_update({"_id":key},
+        {"$inc":{"count":1},"$setOnInsert":{"expires_at":now+timedelta(minutes=20)}},
+        upsert=True,return_document=ReturnDocument.AFTER)
+    if record["count"]>180:
+        raise HTTPException(429,"Too many location searches. Please try again later.")
+
+class PlaceSelection(experience.Input):
+    place_id: str = Field(min_length=1,max_length=256,pattern=r"^[A-Za-z0-9_-]+$")
+    session_token: str = Field(pattern=r"^[A-Za-z0-9_-]{16,64}$")
+
+class Coordinates(experience.Input):
+    latitude: float = Field(ge=-90,le=90,allow_inf_nan=False)
+    longitude: float = Field(ge=-180,le=180,allow_inf_nan=False)
+
+@router.get("/delivery/config")
+def location_config():
+    return {"google_maps_configured":locations.configured()}
+
+@router.get("/delivery/places",dependencies=[Depends(location_limit)])
+def location_search(q: str = Query(min_length=3,max_length=120),session_token: str = Query(pattern=r"^[A-Za-z0-9_-]{16,64}$")):
+    return locations.autocomplete(q,session_token)
+
+@router.post("/delivery/place",dependencies=[Depends(location_limit)])
+def selected_place(body: PlaceSelection):
+    return locations.place(body.place_id,body.session_token)
+
+@router.post("/delivery/location",dependencies=[Depends(location_limit)])
+def current_location(body: Coordinates):
+    return locations.current(body.latitude,body.longitude)
 
 @router.get("/pages/homepage")
 def homepage():
@@ -42,6 +79,7 @@ def delivery_settings():
 def delivery_preset():
     return delivery.coimbatore_preset()
 
+@staff.post("/delivery", summary="Save the warehouse-managed delivery PIN code list")
 @staff.put("/delivery")
 def save_delivery(body: delivery.DeliverySettings):
     return delivery.save(body)

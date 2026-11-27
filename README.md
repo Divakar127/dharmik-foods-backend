@@ -27,7 +27,15 @@ Set that value as `WAREHOUSE_API_KEY` in this service's `.env` and the warehouse
 .venv/Scripts/python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-The explicit seeds populate missing sample products and initial Coimbatore delivery coverage. They preserve existing edits and configured delivery settings. Sample product metadata and prices require business review before sale. Review coverage in warehouse before accepting real orders.
+The explicit seeds populate missing sample products and initialize empty delivery settings. They preserve existing edits and configured delivery settings; no PIN codes are granted delivery automatically. Sample product metadata and prices require business review before sale. Enter actual served PIN codes in Warehouse → Pantry → Delivery before accepting orders.
+
+Warehouse delivery saves use `POST /api/v1/warehouse/delivery` with `X-Warehouse-Key`. Fetch the current version with GET, then post the complete allowed list:
+
+```json
+{"version": 1, "enabled": true, "areas": [{"pincode": "641005", "label": "Served locality", "enabled": true}]}
+```
+
+This replaces the complete list and increments the version. Unlisted, disabled or globally paused PIN codes are unavailable, including at order creation. Invalid/duplicate PIN codes return 422; stale versions return 409. PUT remains available for existing clients and MCP. The warehouse UI proxies POST through `/api/warehouse/delivery` using its authenticated staff session.
 
 - Health: http://localhost:8000/health
 - Interactive API specification: http://localhost:8000/docs
@@ -45,7 +53,68 @@ See `.env.example`. For deployed services set `CORS_ORIGINS` to the storefront a
 
 Local uploads use `storage/uploads` and require persistent storage in deployment. For Azure set `MEDIA_STORAGE=azure`, `AZURE_STORAGE_CONNECTION_STRING`, `AZURE_MEDIA_CONTAINER` and `AZURE_MEDIA_PUBLIC_BASE_URL`. Use a public HTTPS delivery URL without SAS credentials; provision the container's public delivery permissions separately. Runtime uploads, database files and local secrets are intentionally ignored by Git.
 
-Billing creates unpaid orders. Payments, stock reservation, dispatch, multi-tenant isolation and MCP integration remain future work.
+Billing creates unpaid orders. Payments, stock reservation, dispatch and multi-tenant isolation remain future work. A local MCP adapter is available; see below.
+
+## Local MCP adapter
+
+Install the optional MCP dependencies using Python 3.11+ (the API alone still supports Python 3.10):
+
+```powershell
+.venv/Scripts/python.exe -m pip install -r requirements-mcp.txt
+.venv/Scripts/python.exe mcp_server.py
+```
+
+This is a stdio server: an MCP host launches it and communicates through stdin/stdout. It does not open another HTTP port. Keep the FastAPI backend running separately. Use `mcp.config.example.json` as a host configuration example and replace both absolute paths. The entry point works from any working directory. Settings load privately from `backend/.env`, with process environment variables taking precedence.
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `MCP_API_BASE_URL` | `http://127.0.0.1:8000` | Existing API origin; remote origins require HTTPS |
+| `MCP_ENABLE_STAFF` | `false` | Register staff tools using `WAREHOUSE_API_KEY` |
+| `MCP_ENABLE_WRITES` | `false` | Register product and pantry mutations; requires staff mode |
+
+Public tools: `search_products`, `get_product`, `catalog_options`, `check_delivery`.
+Staff tools: `get_warehouse_product`, `list_inventory`.
+Optional write tools: `create_product`, `update_product`, `delete_product`.
+
+### Warehouse pantry tools
+
+The pantry adapter covers the same dashboard, customers, homepage banners and delivery sections as `/pantry` in the warehouse app. All pantry tools require `MCP_ENABLE_STAFF=true` and a valid `WAREHOUSE_API_KEY`; credentials load from the backend environment and are never supplied as tool arguments.
+
+| Tool | Behavior |
+| --- | --- |
+| `get_pantry_dashboard` | Seven-day IST metrics, customer/cart/stock counts, prepared bills and paid totals |
+| `search_pantry_customers` | Search by name/email/phone, 20 customers per page; includes private contact details |
+| `get_pantry_homepage` | Complete ordered slide list, including hidden slides, dimensions, interval and version |
+| `get_pantry_delivery` | Global delivery status, all PIN code areas and version |
+| `get_pantry_delivery_preset` | Read Coimbatore suggestions without applying them |
+| `get_pantry_media_config` | Upload byte limit and storage configuration status |
+| `update_pantry_homepage` | Replace homepage settings with existing banner URLs; requires writes enabled |
+| `update_pantry_delivery` | Replace delivery settings; requires writes enabled |
+
+To use pantry reads, set `MCP_ENABLE_STAFF=true` in the MCP host's environment, keeping `MCP_ENABLE_WRITES=false`. Restart the host's MCP connection after changing settings. To permit saves, set both flags to `true`. The write flag also enables the existing product write tools. This adds tools to the local stdio server; it does not install or connect that server to an MCP host automatically.
+
+For banner edits, fetch `get_pantry_homepage`, modify the returned document and send the complete settings to `update_pantry_homepage`. Retain hidden slides, unchanged dimensions and interval. The ordered slide list controls banner order; at least one slide must remain enabled. Image files can be uploaded through the warehouse UI, then referenced by their returned URL in MCP; this adapter does not upload files.
+
+For delivery changes, fetch `get_pantry_delivery`, retain every area to keep and send the complete document to `update_pantry_delivery`. `enabled=false` pauses delivery globally; disabling one area affects that PIN only. Enabling delivery requires at least one enabled area and duplicate PIN codes are rejected. Fetching the preset does not replace coverage.
+
+Both saves require the current version. A stale save returns HTTP 409 without overwriting concurrent changes. Reload and review the changes before retrying. Existing API schemas validate MCP inputs too, including safe banner URLs, store-only links, dimensions, intervals, unique slides and PIN codes. Pantry backend routes require MongoDB; they return HTTP 503 on the offline SQLite backend.
+
+Every operation calls the existing API, retaining publication rules, staff authentication, validation, transactions, audit records and version conflicts. Credentials are never model arguments. Public requests do not receive the warehouse key. Redirects are rejected. Tool errors expose HTTP status codes without backend response bodies. Update is a full replacement of editable fields; first fetch the staff product and preserve fields that should remain. Update and delete require the current version; on HTTP 409, fetch again and review the concurrent edits before retrying. Create defaults to draft.
+
+Only enable staff mode for trusted local MCP clients. Staff mode exposes private customer contact details through the pantry customer tool. A host with write tools can modify production data using the configured staff identity. Tool annotations and confirmation wording are guidance to hosts, not an authorization control. This adapter does not expose order operations, payments, remote MCP hosting or per-user OAuth.
+
+```powershell
+.venv/Scripts/python.exe -m unittest discover -s tests -p test_mcp.py
+.venv/Scripts/python.exe -m unittest discover -s tests -p test_mcp_pantry.py
+```
+
+The MCP suite uses mock HTTP responses plus a real stdio client and disposable SQLite API for the create/publish/conflict/delete lifecycle; no production data is written. The SDK is the [official MCP Python SDK](https://py.sdk.modelcontextprotocol.io/).
+
+For pantry integration with the real API and disposable `qa_<random>_` MongoDB collections (banner/delivery saves, conflicts, delivery pause and staff authentication):
+
+```powershell
+.venv/Scripts/python.exe -m unittest discover -s tests -p test_mcp_pantry_mongo.py
+```
 
 ## Verification
 
@@ -58,3 +127,44 @@ Billing creates unpaid orders. Payments, stock reservation, dispatch, multi-tena
 Catalog tests use disposable SQLite storage and need no database credentials. The full suite also needs MongoDB and uses disposable `qa_<random>_` collections inside DharmicFoods, cleaning up afterward. GitHub Actions runs the offline catalog suite without secrets.
 
 Companion repositories: [Storefront](https://github.com/Divakar127/dharmik-foods-storefront), [Warehouse](https://github.com/Divakar127/dharmik-foods-warehouse). Each has its own install, build and environment setup.
+
+
+## Business homepage, locations and WhatsApp sign-in
+
+The storefront root `/` is a business introduction. The original shopping experience is at `/shop`; product pages, filters, cart, checkout and existing Google login remain available. Legacy root query links still render the shopping page and old root catalog fragments forward to `/shop`. Homepage history uses the client-confirmed Kannan founder connection and the retail milestones from [T. Thanushgaran’s 2019 interview](https://www.retail4growth.com/viewpoints/health-wellness-have-become-top-priority-categories-584). Those dates describe Sangeetha (1985) and Kannan (1999), not Dharmik’s founding. An optional confirmed Dharmik founding year/history can be set with `BUSINESS_FOUNDED_YEAR` and `BUSINESS_HISTORY` in the storefront environment.
+
+For location selection, set `GOOGLE_MAPS_API_KEY` in `backend/.env`. A key stored as `gMapKey` in the storefront does not configure this separate process; copy it into this backend setting and restart the API after changing environment values. If Google returns `REQUEST_DENIED` or `PERMISSION_DENIED`, check billing, enabled APIs and server-key restrictions in the same Google Cloud project. Enable **Places API (New)** and **Geocoding API**, configure billing, and restrict the server key by API and server IP. It is never sent to the browser. The browser asks for geolocation only after the customer clicks Use my current location. Place search uses a session token shared with Place Details; only required address fields are requested. Resolved Indian PIN codes still pass through the warehouse allowlist. Non-Indian addresses and missing PIN codes are rejected. No radius-based coverage or pickup option is invented. A manual PIN fallback remains available when permissions are denied, a provider fails or the key is not configured. Only the selected PIN is saved locally; returned Google address text and coordinates are not persisted by the app.
+
+Routes: `GET /api/v1/delivery/config`, `GET /api/v1/delivery/places?q=...&session_token=...`, `POST /api/v1/delivery/place` (`place_id`, `session_token`), and `POST /api/v1/delivery/location` (`latitude`, `longitude`). Provider responses never override warehouse delivery availability. Location calls are limited per source IP in shared MongoDB storage. Use HTTPS or localhost for browser geolocation. The delivery modal shows Google attribution for predictions; Google’s terms and privacy policy apply to its location processing.
+
+For Meta WhatsApp Cloud API, configure these server-only values in `backend/.env`:
+
+- `WHATSAPP_ACCESS_TOKEN`: token with WhatsApp messaging permissions.
+- `WHATSAPP_PHONE_NUMBER_ID`: registered sender phone ID.
+- `WHATSAPP_OTP_TEMPLATE`: an approved **AUTHENTICATION** template with a **COPY_CODE** button, a body code parameter and a five-minute expiration notice.
+- `WHATSAPP_TEMPLATE_LANGUAGE`: the approved language, default `en_US`.
+- `WHATSAPP_GRAPH_VERSION`: default `v27.0`.
+- `WHATSAPP_OTP_SECRET`: independently generated private random secret, at least 32 characters.
+
+For example, generate the secret locally with `.venv/Scripts/python.exe -c "import secrets; print(secrets.token_urlsafe(48))"` and save it privately. Restart the backend after configuring provider credentials. Verify the sender/template with Meta before trying real delivery. No template is registered or provider message sent during the automated tests.
+
+`POST /api/v1/auth/whatsapp/start` accepts an international `phone` and explicit `consent: true`. `POST /api/v1/auth/whatsapp/verify` accepts `phone`, `challenge_id`, six-digit `code` and an optional guest cart token. Codes expire after five minutes, are limited to five verification attempts, and are stored only as keyed hashes. Sending has a 60-second cooldown, a five-request hourly limit per phone and an IP limit. No automatic provider-send retry occurs after an uncertain timeout. A resend invalidates the previous challenge. Verification, challenge consumption, phone identity creation, session creation and guest-cart merging share a MongoDB transaction, preventing replay or partial login when a merge fails.
+
+The storefront proxy injects the guest cart cookie, keeps the session token in a secure HttpOnly cookie and returns only user data to browser JavaScript. Existing Google sign-in stays available. A self-reported phone number on a Google account is never sufficient to link accounts; WhatsApp identities have their own unique verified phone key. Profile phone edits remove verification when the number changes. The existing Google subject index is migrated to a partial unique index so multiple phone-only users can exist. Customer views and order snapshots retain accurate verification status. Account linking is not implemented.
+
+Without valid credentials, these integrations return unavailable states; they never return a fake OTP or simulate verification. Automated tests mock the external providers and use isolated QA MongoDB collections. Run `python -m unittest discover -s tests -p test_location_and_otp.py` for provider payloads, cooldown/attempt/expiry/replay handling, account separation, transactional cart merging, location parsing and warehouse coverage checks.
+
+Reference APIs: [Google Places autocomplete](https://developers.google.com/maps/documentation/places/web-service/place-autocomplete), [Google reverse geocoding](https://developers.google.com/maps/documentation/geocoding/guides-v3/requests-reverse-geocoding), [Meta authentication templates](https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/authentication-templates/authentication-templates).
+
+
+## Razorpay payments
+
+Set `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` in `backend/.env`, starting with test credentials. Restart the API after env changes. Only the public key ID is sent to checkout; secrets stay on the backend. All three settings are required before checkout is enabled. Configure **automatic capture** in Razorpay Dashboard.
+
+Register the publicly reachable HTTPS webhook at `https://YOUR-STOREFRONT/api/payments/razorpay/webhook` (or directly at the API's `/api/v1/payments/razorpay/webhook`) with the matching webhook secret. Subscribe to `payment.captured`, `order.paid`, and `payment.failed`. A localhost URL cannot receive gateway webhooks.
+
+Checkout creates an immutable order with server-calculated INR totals, then opens Razorpay Standard Checkout. Unpaid orders can be retried from the customer's order page. Signed browser callbacks are verified against the stored gateway order and fetched payment; only an exact captured amount/currency marks an order paid. Signed webhooks recover settlement after a closed tab or dropped callback. Check payment status also reconciles directly with Razorpay. Callback and webhook replay cannot allocate inventory twice. Failed/authorized attempts never confirm an order, and out-of-order failure notifications cannot undo a payment.
+
+Inventory is allocated in the same MongoDB transaction as settlement. Stock is not held while checkout is open. If stock or warehouse delivery coverage changes during payment, the payment is recorded but fulfillment becomes `review_required`; warehouse staff must resolve fulfillment or issue a refund in Razorpay Dashboard. Refund initiation/reconciliation and dispatch workflows are outside this payment-collection integration. Never dispatch an unpaid or review-required order. The order summary is not a tax invoice.
+
+Run `python -m unittest tests.test_payments -q` from `backend/`. Tests use disposable QA MongoDB collections and mocked Razorpay HTTP calls; no money is moved. Before accepting real payments, complete real Razorpay test-mode success, failure, cancellation, delayed capture, browser-close and webhook-delivery checks with your merchant credentials, then switch the key pair and webhook configuration together to live mode.

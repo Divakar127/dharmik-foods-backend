@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "dharmik-foods": {
+      "command": "C:/path/to/DM/backend/.venv/Scripts/python.exe",
+      "args": ["C:/path/to/DM/backend/mcp_server.py"],
+      "env": {
+        "MCP_API_BASE_URL": "http://127.0.0.1:8000",
+        "MCP_ENABLE_STAFF": "false",
+        "MCP_ENABLE_WRITES": "false"
+      }
+    }
+  }
+}
