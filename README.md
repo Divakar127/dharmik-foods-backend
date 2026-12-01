@@ -4,6 +4,8 @@ Independent FastAPI service for the customer storefront and staff warehouse. Mon
 
 ## Setup
 
+For Docker and Azure container settings, see [DOCKER.md](DOCKER.md).
+
 Requires Python 3.10+ and MongoDB Atlas or a replica set supporting transactions. From this repository:
 
 ```powershell
@@ -168,3 +170,41 @@ Checkout creates an immutable order with server-calculated INR totals, then open
 Inventory is allocated in the same MongoDB transaction as settlement. Stock is not held while checkout is open. If stock or warehouse delivery coverage changes during payment, the payment is recorded but fulfillment becomes `review_required`; warehouse staff must resolve fulfillment or issue a refund in Razorpay Dashboard. Refund initiation/reconciliation and dispatch workflows are outside this payment-collection integration. Never dispatch an unpaid or review-required order. The order summary is not a tax invoice.
 
 Run `python -m unittest tests.test_payments -q` from `backend/`. Tests use disposable QA MongoDB collections and mocked Razorpay HTTP calls; no money is moved. Before accepting real payments, complete real Razorpay test-mode success, failure, cancellation, delayed capture, browser-close and webhook-delivery checks with your merchant credentials, then switch the key pair and webhook configuration together to live mode.
+
+
+## Product offers and card controls
+
+Warehouse product editing includes optional `compare_at_price` (original/MRP), `badge_text` (up to 32 characters), `badge_tone` (`navy`, `green`, `amber`), `show_discount`, `show_stock`, `low_stock_threshold` and `force_sold_out`. The selling `price` remains the amount charged by cart, checkout and Razorpay. The original price must exceed it. `discount_percent` is read-only, calculated by the server and rounded down; empty original prices create no invented offer. Existing products require no migration and retain their price/availability.
+
+The warehouse percentage calculator changes the selling price; it does not create an independent, potentially inconsistent discount. The live card preview shows the resulting labels, crossed-out price and stock messaging. `force_sold_out` keeps physical stock unchanged while disabling buying in the catalog, cart and payment stock checks. Turning it off restores normal availability only if stock, expiry and publishing permit. Stock labels can be hidden without bypassing availability checks. Set the low-stock threshold to zero to hide counts.
+
+Use `python -m unittest tests.test_merchandising -q` for schema, warehouse permissions/versioning, public-card data, sold-out filtering and real cart-price regressions in isolated QA collections.
+
+
+## Contact enquiries
+
+The storefront `/contact` page accepts guest and signed-in enquiries through `POST /api/v1/contact/enquiries`. Required fields are `submission_id` (a UUID v4 idempotency key), `name`, `email`, `topic`, `subject`, `message` and `consent: true`; `phone` and `order_reference` are optional. Successful submissions return only a public reference and `received` status. Retries with the same key and payload return the same reference. The endpoint validates input and applies shared MongoDB submission limits.
+
+Warehouse staff can use `/enquiries` to search and page through messages, filter New/In progress/Resolved/Spam, and save internal notes. The protected backend routes are `GET /api/v1/warehouse/enquiries`, `GET /api/v1/warehouse/enquiries/{id}` and `PUT /api/v1/warehouse/enquiries/{id}`. Updates require `version`, `status` and `notes`; stale versions return 409 instead of overwriting another operator’s changes. Staff routes require the warehouse key, kept server-side by the warehouse proxy. Saving status or notes does not send an email or WhatsApp reply. Contact details remain staff-only and do not subscribe customers to marketing.
+
+Run `.venv/Scripts/python.exe -m unittest tests.test_enquiries -v` for intake, idempotency, validation, access control, status/notes, stale updates, search and rate-limit tests in disposable MongoDB collections.
+
+
+## Customer onboarding and insights
+
+Customer identities are stored in the existing `users` collection. A successful WhatsApp OTP verification creates or reuses the account for its verified phone number, merges the guest cart and records one successful sign-in in a single MongoDB transaction. New accounts expose `needs_name: true`; the storefront continues in the same modal and saves the name through authenticated `PATCH /api/v1/auth/name`. Returning customers with a saved name skip that step. Incomplete accounts remain visible to staff, and a name is required before checkout. Updating a name does not change phone verification.
+
+Successful WhatsApp and Google authentications write a `customer_logins` event with customer ID, provider and UTC time, and update the account login counter/last-login time. Session reads and page navigation do not create login events. OTPs, bearer/session tokens and provider credentials are excluded from this history. Older accounts keep their existing last-login timestamp; past individual logins are not reconstructed.
+
+Warehouse `/customers` provides search and pagination; `/customers/{id}` shows verified contact details, recorded sign-ins, active-session/cart counts, paid/prepared order totals and paginated order items/delivery details. The Pantry customer tab uses the same directory. `GET /api/v1/warehouse/customers/{id}?orders_page=1&logins_page=1` is staff-only, as is the existing customer list endpoint. Paid totals count paid orders only.
+
+Run `.venv/Scripts/python.exe -m unittest tests.test_customer_insights tests.test_location_and_otp tests.test_commerce tests.test_experience -v`. Providers are mocked and all test records use disposable MongoDB collection prefixes.
+
+
+## Product varieties
+
+Each pack or flavour is an independent warehouse product/SKU with its own price, offer, stock and publication status. Set the same optional `variant_group` key (for example `organic-honey`) and a distinct `variant_label` (`250 g`, `500 g`, `Tulsi honey`) on related SKUs. Both fields are required together. Groups support up to 24 options in one category. Existing products remain standalone until an operator explicitly groups them. The warehouse “Add variety” action copies a grouped product into a new draft with zero stock and an automatically assigned new SKU.
+
+Public catalog pagination counts product groups once. Published siblings are returned in `variants`; drafts remain private. Card selection changes the displayed option and adds that exact SKU to the existing cart. SKU searches still select the matched option. Product pages link to all published varieties. Cart and order snapshots retain the selected option label, pack, SKU and price; inventory and payment allocation continue to operate on individual SKU IDs. No customer stock or pricing is invented or automatically migrated.
+
+Verify with `.venv/Scripts/python.exe -m unittest tests.test_varieties tests.test_catalog -v`.

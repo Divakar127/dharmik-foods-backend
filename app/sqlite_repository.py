@@ -1,6 +1,7 @@
 """Transactional catalog boundary, reusable by future MCP adapters."""
 import json
 import sqlite3
+from decimal import Decimal
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -31,22 +32,34 @@ def initialize():
             db.execute("INSERT INTO metadata VALUES ('seeded', '1')")
 
 def decode(row):
+    from app.merchandising import fields
     item = json.loads(row["body"])
     expired = bool(item["best_before"] and item["best_before"] < date.today().isoformat())
-    return {**item, "id": row["id"], "version": row["version"], "currency": "INR", "available": item["stock"] > 0 and not expired and item["status"] == "published"}
+    return {**item, **fields(item), "id": row["id"], "version": row["version"], "currency": "INR", "available": item["stock"] > 0 and not item.get("force_sold_out", False) and not expired and item["status"] == "published"}
 
 def get_product(product_id, staff=False):
     with connection() as db:
         row = db.execute("SELECT * FROM products WHERE id=?", (product_id,)).fetchone()
     if not row or (not staff and json.loads(row["body"])["status"] != "published"):
         raise HTTPException(404, "Product not found")
-    return decode(row)
+    result = decode(row)
+    if not staff and result.get("variant_group"):
+        from app.varieties import attach
+        with connection() as db:
+            siblings = [decode(p) for p in db.execute("SELECT * FROM products") if json.loads(p["body"]).get("variant_group") == result["variant_group"] and json.loads(p["body"])["status"] == "published"]
+        return attach([result], siblings)[0]
+    return result
 
-def list_products(q="", category="", collection="", in_stock=False, sort="featured", page=1, page_size=12, staff=False):
+def list_products(q="", category="", collection="", in_stock=False, sort="featured", page=1, page_size=12, staff=False, min_price=None, max_price=None):
     if collection == "Sugar Smart Pantry":
         collection = "Diabetes-Friendly Picks"
     with connection() as db:
         items = [decode(row) for row in db.execute("SELECT * FROM products ORDER BY id")]
+    siblings = [p for p in items if p["status"] == "published"]
+    if min_price is not None:
+        items = [p for p in items if Decimal(p["price"]) >= Decimal(str(min_price))]
+    if max_price is not None:
+        items = [p for p in items if Decimal(p["price"]) <= Decimal(str(max_price))]
     if not staff:
         items = [p for p in items if p["status"] == "published"]
     if q:
@@ -59,20 +72,33 @@ def list_products(q="", category="", collection="", in_stock=False, sort="featur
     if in_stock:
         items = [p for p in items if p["available"]]
     if sort == "price-asc":
-        from decimal import Decimal
         items.sort(key=lambda p: Decimal(p["price"]))
     elif sort == "price-desc":
-        from decimal import Decimal
         items.sort(key=lambda p: Decimal(p["price"]), reverse=True)
     elif sort == "name":
         items.sort(key=lambda p: p["name"].casefold())
+    if not staff:
+        from app.varieties import representatives
+        items = representatives(items, prefer_available=not bool(q))
+        # An available option may replace an unavailable representative.
+        if sort == "price-asc": items.sort(key=lambda p: Decimal(p["price"]))
+        elif sort == "price-desc": items.sort(key=lambda p: Decimal(p["price"]), reverse=True)
+        elif sort == "name": items.sort(key=lambda p: p["name"].casefold())
     total = len(items)
-    return {"items": items[(page-1)*page_size:page*page_size], "total": total, "page": page, "page_size": page_size}
+    selected = items[(page-1)*page_size:page*page_size]
+    if not staff:
+        from app.varieties import attach
+        selected = attach(selected, siblings)
+    return {"items": selected, "total": total, "page": page, "page_size": page_size}
 
 def write_product(body, product_id=None, version=None):
     with connection() as db:
         db.execute("BEGIN IMMEDIATE")
         try:
+            if body.get("variant_group"):
+                from app.varieties import validate_family
+                siblings = [decode(row) for row in db.execute("SELECT * FROM products") if row["id"] != product_id and json.loads(row["body"]).get("variant_group") == body["variant_group"]]
+                validate_family(body, siblings)
             if product_id is None:
                 if not body.get("sku"):
                     from app.sku import make_sku

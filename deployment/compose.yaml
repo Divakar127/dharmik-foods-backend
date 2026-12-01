@@ -1,0 +1,56 @@
+name: dharmik-foods
+
+# Uses the existing MongoDB replica set/Atlas and private local env files.
+# Do not run this beside dev servers using the same ports.
+services:
+  backend:
+    image: dharmik-foods-backend:local
+    build:
+      context: ./backend
+    env_file: ./backend/.env
+    environment:
+      DATABASE_BACKEND: mongodb
+      DATABASE_NAME: DharmicFoods
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - backend-storage:/app/storage
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+  storefront:
+    image: dharmik-foods-storefront:local
+    build:
+      context: ./apps/storefront
+    env_file: ./apps/storefront/.env.local
+    environment:
+      API_URL: http://backend:8000
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+  warehouse:
+    image: dharmik-foods-warehouse:local
+    build:
+      context: ./apps/warehouse
+    env_file: ./apps/warehouse/.env.local
+    environment:
+      API_URL: http://backend:8000
+      STOREFRONT_URL: http://localhost:3000
+    ports:
+      - "127.0.0.1:3001:3001"
+    depends_on:
+      backend:
+        condition: service_healthy
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+volumes:
+  backend-storage:

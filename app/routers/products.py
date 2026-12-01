@@ -1,5 +1,6 @@
+from decimal import Decimal
 from typing import Literal
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Response, HTTPException
 from app import repository
 from app.schemas import Product, ProductPage, ProductWrite, ProductUpdate, Category, Collection
 from app.security import require_staff
@@ -16,8 +17,12 @@ def options():
     return {"categories": get_args(Category), "collections": get_args(Collection)}
 
 def filters(q: str = Query(default="", max_length=120), category: str = "", collection: str = "", in_stock: bool = False,
+            min_price: Decimal | None = Query(default=None, ge=0, le=10000000, decimal_places=2),
+            max_price: Decimal | None = Query(default=None, ge=0, le=10000000, decimal_places=2),
             sort: Literal["featured", "price-asc", "price-desc", "name"] = "featured", page: int = Query(default=1, ge=1), page_size: int = Query(default=12, ge=1, le=100)):
-    return dict(q=q, category=category, collection=collection, in_stock=in_stock, sort=sort, page=page, page_size=page_size)
+    if min_price is not None and max_price is not None and min_price > max_price:
+        raise HTTPException(422, "Minimum price must not exceed maximum price")
+    return dict(q=q, category=category, collection=collection, in_stock=in_stock, min_price=min_price, max_price=max_price, sort=sort, page=page, page_size=page_size)
 
 @router.get("/products", response_model=ProductPage)
 def products(params: dict = Depends(filters)):

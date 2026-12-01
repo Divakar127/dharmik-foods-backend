@@ -107,6 +107,7 @@ def verify(phone, challenge, code, guest_token=""):
             "created_at": now, "expires_at": now + timedelta(days=7)}, session=session)
         if commerce.valid_token(guest_token):
             commerce.merge_guest(user, guest_token, session=session)
+        commerce.record_login(user["_id"], "whatsapp", now, session)
         return user
 
     user = db.transaction(commit)

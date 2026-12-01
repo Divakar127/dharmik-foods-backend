@@ -17,9 +17,18 @@ class ProductWrite(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     description: str = Field(min_length=10, max_length=3000)
     price: Decimal = Field(gt=0, le=1000000, decimal_places=2)
+    compare_at_price: Decimal | None = Field(default=None, gt=0, le=1000000, decimal_places=2)
+    badge_text: str = Field(default="", max_length=32)
+    badge_tone: Literal["navy", "green", "amber"] = "navy"
+    show_discount: bool = True
+    show_stock: bool = True
+    low_stock_threshold: int = Field(default=10, ge=0, le=1000)
+    force_sold_out: bool = False
     category: Category
     collection: Collection
     pack_size: str = Field(min_length=1, max_length=60)
+    variant_group: str = Field(default="", max_length=80, pattern=r"^(?:[a-z0-9][a-z0-9_-]{0,79})?$")
+    variant_label: str = Field(default="", max_length=60)
     ingredients: str = Field(min_length=1, max_length=1500)
     allergens: str = Field(min_length=1, max_length=500)
     storage: str = Field(min_length=1, max_length=500)
@@ -41,6 +50,11 @@ class ProductWrite(BaseModel):
     fibre_g: Decimal = Field(default=0, ge=0, le=100, decimal_places=2)
     sugar_g: Decimal = Field(default=0, ge=0, le=100, decimal_places=2)
     nutrition_basis: str = Field(default="per 100 g", min_length=1, max_length=60)
+
+    @field_validator("variant_group", mode="before")
+    @classmethod
+    def normalized_variant_group(cls, value):
+        return value.strip().lower() if isinstance(value, str) else value
 
     @field_validator("sku", mode="before")
     @classmethod
@@ -66,7 +80,7 @@ class ProductWrite(BaseModel):
             parsed = urlsplit(value)
             if not parsed.hostname or parsed.username or parsed.password or any(c.isspace() for c in value):
                 raise ValueError("Use a valid public HTTPS image URL without credentials")
-        if value and not (value.startswith("https://") and len(value) <= 1000) and not re.fullmatch(r"/media/[a-f0-9]{32}\.webp", value) and value not in {f"/campaigns/promo-v2/{name}.webp" for name in ("everyday", "millets", "nuts", "tea", "pottery", "tradition")} and value not in {f"/campaigns/wide/{name}.webp" for name in ("everyday", "millets", "nuts", "tea", "pottery", "tradition")} and value not in {f"/campaigns/{name}.webp" for name in ("millets", "nuts", "tea", "pottery", "tradition")} and value not in {f"/food/photos/{name}.webp" for name in ("ragi", "oats", "almonds", "chia", "coconut", "water", "tea", "millet")} and value not in {f"/food/{name}.svg" for name in ("ragi", "oats", "almonds", "chia", "coconut", "water", "tea", "millet", "placeholder")}:
+        if value and not (value.startswith("https://") and len(value) <= 1000) and not re.fullmatch(r"/media/[a-f0-9]{32}\.webp", value) and value not in {f"/campaigns/{version}/{name}.webp" for version in ("promo-v2", "promo-v3") for name in ("everyday", "millets", "nuts", "tea", "pottery", "tradition")} and value not in {f"/campaigns/wide/{name}.webp" for name in ("everyday", "millets", "nuts", "tea", "pottery", "tradition")} and value not in {f"/campaigns/{name}.webp" for name in ("millets", "nuts", "tea", "pottery", "tradition")} and value not in {f"/food/photos/{name}.webp" for name in ("ragi", "oats", "almonds", "chia", "coconut", "water", "tea", "millet")} and value not in {f"/food/{name}.svg" for name in ("ragi", "oats", "almonds", "chia", "coconut", "water", "tea", "millet", "placeholder")}:
             raise ValueError("Use an HTTPS image URL")
         return value
 
@@ -84,6 +98,10 @@ class ProductWrite(BaseModel):
 
     @model_validator(mode="after")
     def valid_nutrition(self):
+        if bool(self.variant_group) != bool(self.variant_label):
+            raise ValueError("Set both a variety group and an option label, or leave both empty")
+        if self.compare_at_price is not None and self.compare_at_price <= self.price:
+            raise ValueError("Original price must be greater than the selling price, or leave it empty")
         if self.glycemic_index is not None and not self.glycemic_source.startswith("https://"):
             raise ValueError("A product-specific HTTPS evidence source is required for a reported GI value")
         if self.carbohydrate_g is not None and self.sugar_g > self.carbohydrate_g:
@@ -97,11 +115,15 @@ class ProductWrite(BaseModel):
 class ProductUpdate(ProductWrite):
     version: int = Field(ge=1)
 
-class Product(ProductWrite):
+class ProductOption(ProductWrite):
     id: int
     version: int
     currency: str = "INR"
     available: bool
+    discount_percent: int = Field(default=0, ge=0, le=99)
+
+class Product(ProductOption):
+    variants: list[ProductOption] = Field(default_factory=list, max_length=24)
 
 class ProductPage(BaseModel):
     items: list[Product]

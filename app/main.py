@@ -3,7 +3,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app import repository
-from app.routers import inventory, products, commerce, experience
+from app.routers import inventory, products, commerce, experience, enquiries
 from fastapi.staticfiles import StaticFiles
 from app.experience import UPLOAD_DIR
 
@@ -17,6 +17,8 @@ async def lifespan(app):
         initialize_experience()
         from app.delivery import initialize as initialize_delivery
         initialize_delivery()
+        from app.enquiries import initialize as initialize_enquiries
+        initialize_enquiries()
     try:
         yield
     finally:
@@ -28,6 +30,7 @@ app.include_router(products.router, prefix="/api/v1")
 app.include_router(inventory.router, prefix="/api/v1")
 app.include_router(commerce.router, prefix="/api/v1")
 app.include_router(experience.router, prefix="/api/v1")
+app.include_router(enquiries.router, prefix="/api/v1")
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/media", StaticFiles(directory=UPLOAD_DIR), name="media")
 

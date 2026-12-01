@@ -50,6 +50,7 @@ def initialize():
     db.collection("users").create_index("email")
     db.collection("customer_sessions").create_index("expires_at", expireAfterSeconds=0)
     db.collection("customer_sessions").create_index("user_id")
+    db.collection("customer_logins").create_index([("user_id", 1), ("at", -1)])
     db.collection("oauth_states").create_index("expires_at", expireAfterSeconds=0)
     db.collection("carts").create_index("expires_at", expireAfterSeconds=0)
     db.collection("orders").create_index([("user_id", 1), ("idempotency_key", 1)], unique=True)
@@ -104,9 +105,20 @@ def verify_google(code, saved):
     except (requests.RequestException, GoogleAuthError, ValueError, KeyError):
         raise HTTPException(401, "Google sign-in could not be verified. Please try signing in again.") from None
 
+def needs_name(user):
+    name = str(user.get("name", "")).strip()
+    return len(name) < 2 or name.casefold() == "customer"
+
+
+def record_login(user_id, provider, at, session=None):
+    # Successful authentications only; never record OTPs or session tokens.
+    db.collection("customer_logins").insert_one({"_id": uuid4().hex, "user_id": user_id, "provider": provider, "at": at}, session=session)
+    db.collection("users").update_one({"_id": user_id}, {"$inc": {"login_count": 1}, "$set": {"last_login_at": at}}, session=session)
+
+
 def public_user(user):
     return {"id": user["_id"], "name": user["name"], "email": user.get("email", ""), "email_verified": user.get("email_verified", False),
-        "phone": user.get("phone", ""), "phone_verified": user.get("phone_verified", False), "profile_complete": bool(user.get("phone")),
+        "phone": user.get("phone", ""), "phone_verified": user.get("phone_verified", False), "profile_complete": bool(user.get("phone")) and not needs_name(user), "needs_name": needs_name(user),
         "created_at": user["created_at"].isoformat()}
 
 @db.guarded
@@ -117,15 +129,21 @@ def google_finish(state, code, guest_token=""):
     if not saved:
         raise HTTPException(401, "Sign-in expired or was already used. Please try again.")
     claims = verify_google(code, saved)
-    user = db.collection("users").find_one_and_update({"google_sub": claims["sub"]}, {
-        "$setOnInsert": {"_id": uuid4().hex, "created_at": now(), "phone": "", "phone_verified": False},
-        "$set": {"name": str(claims.get("name", "Customer"))[:120], "email": claims["email"].lower(), "email_verified": True,
-            "last_login_at": now(), "updated_at": now(), "identity_provider": "google"}}, upsert=True, return_document=ReturnDocument.AFTER)
     token = secrets.token_urlsafe(32)
-    db.collection("customer_sessions").insert_one({"_id": digest(token), "user_id": user["_id"], "created_at": now(), "expires_at": now() + timedelta(days=7)})
-    if valid_token(guest_token):
-        merge_guest(user, guest_token)
-    return {"token": token, "user": public_user(user)}
+    def commit(session):
+        at = now()
+        current = db.collection("users").find_one_and_update({"google_sub": claims["sub"]}, {
+            "$setOnInsert": {"_id": uuid4().hex, "created_at": at, "phone": "", "phone_verified": False},
+            "$set": {"name": str(claims.get("name", "Customer"))[:120], "email": claims["email"].lower(), "email_verified": True,
+                "updated_at": at, "identity_provider": "google"}}, upsert=True, return_document=ReturnDocument.AFTER, session=session)
+        db.collection("customer_sessions").insert_one({"_id": digest(token), "user_id": current["_id"], "created_at": at, "expires_at": at + timedelta(days=7)}, session=session)
+        if valid_token(guest_token):
+            merge_guest(current, guest_token, session=session)
+        record_login(current["_id"], "google", at, session)
+        return current
+    current = db.transaction(commit)
+    return {"token": token, "user": public_user(current)}
+
 
 def valid_token(value):
     return bool(re.fullmatch(r"[A-Za-z0-9_-]{43,128}", value or ""))
@@ -145,8 +163,17 @@ def logout(token):
 @db.guarded
 def update_profile(user, body):
     doc = db.collection("users").find_one_and_update({"_id": user["_id"]}, {"$set": {"name": body.name, "phone": body.phone,
-        "phone_verified": bool(user.get("phone_verified") and user.get("phone") == body.phone), "updated_at": now()}}, return_document=ReturnDocument.AFTER)
+        "phone_verified": bool(user.get("phone_verified") and user.get("phone") == body.phone), "name_confirmed_at": now(), "updated_at": now()}}, return_document=ReturnDocument.AFTER)
     return public_user(doc)
+
+@db.guarded
+def update_name(user, name):
+    doc = db.collection("users").find_one_and_update({"_id": user["_id"]},
+        {"$set": {"name": name, "name_confirmed_at": now(), "updated_at": now()}}, return_document=ReturnDocument.AFTER)
+    if not doc:
+        raise HTTPException(401, "Please sign in again")
+    return public_user(doc)
+
 
 def cart_key(user, guest_token):
     if user:
@@ -194,7 +221,7 @@ def quote(cart, session=None):
     for item in cart["items"]:
         doc = db.collection("products").find_one({"_id": item["product_id"]}, session=session)
         if not doc or doc["status"] != "published":
-            lines.append({**item, "name": "Product no longer available", "sku": "", "pack_size": "", "image_url": "",
+            lines.append({**item, "name": "Product no longer available", "sku": "", "pack_size": "", "variant_label": "", "image_url": "",
                 "unit_price": "0.00", "line_total": "0.00", "stock": 0, "available": False})
             issues.append(f"Remove unavailable product #{item['product_id']} from your cart.")
             fingerprints.append([item["product_id"], item["quantity"], None])
@@ -202,7 +229,7 @@ def quote(cart, session=None):
         product = db.decode(doc)
         total = Decimal(product["price"]) * item["quantity"]
         subtotal += total
-        lines.append({**item, "name": product["name"], "sku": product["sku"], "pack_size": product["pack_size"],
+        lines.append({**item, "name": product["name"], "sku": product["sku"], "pack_size": product["pack_size"], "variant_label": product.get("variant_label", ""),
             "image_url": product["image_url"], "unit_price": amount(product["price"]), "line_total": amount(total),
             "stock": product["stock"], "available": product["available"] and product["stock"] >= item["quantity"]})
         if not product["available"] or product["stock"] < item["quantity"]:
@@ -241,6 +268,8 @@ def set_cart_item(user, token, body):
 
 @db.guarded
 def create_order(user, body):
+    if needs_name(user):
+        raise HTTPException(422, "Add your name to complete your profile before checkout")
     if not user.get("phone"):
         raise HTTPException(422, "Add a phone number to your account before preparing billing")
     def commit(session):

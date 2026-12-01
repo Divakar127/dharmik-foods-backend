@@ -58,9 +58,25 @@ class CatalogTests(unittest.TestCase):
     def product(self, sku="DF-GRM-900001"):
         return dict(sku=sku, name="Test food", description="Food for the regression test.", price="120.50", category="Grains & millets", collection="Balanced eating", pack_size="500 g", ingredients="Oats", allergens="Contains oats", storage="Cool and dry", origin="India", stock=4)
 
+    def test_price_ranges_are_inclusive_and_apply_before_pagination(self):
+        from decimal import Decimal
+        _, all_products = self.call("/products?page_size=100")
+        expected = [p for p in all_products["items"] if Decimal("100.25") <= Decimal(p["price"]) <= Decimal("250.50")]
+        status, result = self.call("/products?min_price=100.25&max_price=250.50&sort=price-asc&page_size=1")
+        self.assertEqual(status, 200)
+        self.assertEqual(result["total"], len(expected))
+        self.assertEqual(result["items"][0]["id"], min(expected, key=lambda p: Decimal(p["price"]))["id"])
+        boundary = all_products["items"][0]["price"]
+        _, exact = self.call(f"/products?min_price={boundary}&max_price={boundary}&page_size=100")
+        self.assertTrue(exact["items"])
+        self.assertTrue(all(Decimal(p["price"]) == Decimal(boundary) for p in exact["items"]))
+        for query in ("min_price=-1", "max_price=NaN", "min_price=200&max_price=100", "min_price=0.001"):
+            self.assertEqual(self.call("/products?" + query)[0], 422, query)
+
     def test_seed_and_public_boundary(self):
         status, data = self.call("/products")
         self.assertEqual(status, 200); self.assertEqual(data["total"], 8)
+        self.assertTrue(all(not p["variants"] for p in data["items"]), "Standalone products must not inherit unrelated options")
         self.assertEqual(self.call("/warehouse/products")[0], 401)
         self.assertEqual(self.call("/warehouse/products", "POST", self.product())[0], 401)
         self.assertEqual(self.call("/warehouse/products/1", "PUT", {**self.product(), "version": 1})[0], 401)
@@ -109,6 +125,24 @@ class CatalogTests(unittest.TestCase):
         self.assertLessEqual(float(data["items"][0]["price"]), float(data["items"][1]["price"]))
         self.assertEqual(self.call("/products?page=999")[1]["items"], [])
         self.call(f"/warehouse/products/{product['id']}?version=1", "DELETE", staff=True)
+
+    def test_variety_families_preserve_separate_skus(self):
+        created = []
+        try:
+            for sku, label, price in [("DF-GRM-900071", "250 g", "120.50"), ("DF-GRM-900072", "500 g", "180.00")]:
+                status, item = self.call("/warehouse/products", "POST", {**self.product(sku), "name":"Offline variety", "status":"published", "variant_group":"offline-ragi", "variant_label":label, "pack_size":label, "price":price}, True)
+                self.assertEqual(status, 201, item)
+                created.append(item)
+            status, result = self.call("/products?q=Offline%20variety&sort=price-desc")
+            self.assertEqual(status, 200)
+            self.assertEqual(result["total"], 1)
+            self.assertEqual(result["items"][0]["id"], created[1]["id"])
+            self.assertEqual({v["sku"] for v in result["items"][0]["variants"]}, {v["sku"] for v in created})
+            status, detail = self.call(f"/products/{created[0]['id']}")
+            self.assertEqual(status, 200)
+            self.assertEqual(len(detail["variants"]), 2)
+        finally:
+            for item in created:self.call(f"/warehouse/products/{item['id']}?version={item['version']}", "DELETE", staff=True)
 
     def test_z_deleted_catalog_stays_empty(self):
         products = self.call("/warehouse/products?page_size=100", staff=True)[1]["items"]

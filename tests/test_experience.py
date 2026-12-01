@@ -46,6 +46,17 @@ class ExperienceTests(unittest.TestCase):
         self.assertEqual(self.api.get("/api/v1/products",params={"q":"low gi"}).json()["total"],0)
         self.assertEqual(self.api.get("/api/v1/products",params={"q":"diabetic"}).json()["items"][0]["name"],"Raw almond kernels")
 
+    def test_sku_search_matches_in_suggestions_and_results(self):
+        first = self.call("products").json()["items"][0]
+        sku = first["sku"]
+        for query in (sku, sku.lower(), sku.replace("-", ""), sku.replace("-", " "), sku.split("-")[-1]):
+            result = self.api.get("/api/v1/products", params={"q":query}).json()
+            self.assertEqual([p["id"] for p in result["items"]], [first["id"]], query)
+            suggestions = self.api.get("/api/v1/search/suggestions", params={"q":query}).json()
+            self.assertEqual([p["id"] for p in suggestions["items"]], [first["id"]], query)
+        for query in ("DF-GRM-999999", "dfgrm999999", "999999"):
+            self.assertEqual(self.api.get("/api/v1/products", params={"q":query}).json()["total"], 0)
+
     def test_homepage_cas_enabled_order_and_validation(self):
         self.assertEqual(self.call("warehouse/homepage").status_code,401)
         body=self.call("warehouse/homepage",staff=True).json()

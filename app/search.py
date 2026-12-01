@@ -35,14 +35,27 @@ def forms(query):
     return expanded
 
 def rank(query, products):
+    products = list(products)
+    normalized = normalize(query)
+    if not normalized:
+        return []
+    # Inventory identifiers are case-insensitive; allow pasted spaces or omitted
+    # separators, but never fuzzy-correct a SKU into a different product.
+    compact = re.sub(r"[\s_-]+", "", normalized)
+    def sku_key(product):
+        return re.sub(r"[\s_-]+", "", normalize(product.get("sku", "")))
+    exact = [product for product in products if sku_key(product) and sku_key(product) == compact]
+    if exact:
+        return exact
+    identifier_query = compact.startswith("df") or (compact.isdecimal() and len(compact) >= 4)
     queries = forms(query)
     scored = []
     for product in products:
-        if normalize(query).startswith("df-"):
-            if normalize(query) in normalize(product.get("sku", "")):
+        if identifier_query:
+            if compact in sku_key(product):
                 scored.append((1.0, product))
             continue  # Inventory identifiers must never be typo-corrected.
-        terms = [normalize(str(product.get(k, ""))) for k in ("name", "sku", "ingredients", "category")]
+        terms = [normalize(str(product.get(k, ""))) for k in ("name", "sku", "ingredients", "category", "variant_label", "pack_size")]
         terms += [normalize(a) for a in product.get("search_aliases", [])]
         if product.get("sugar_smart") or product.get("collection") == "Diabetes-Friendly Picks":
             terms += list(SUGAR_TERMS)

@@ -1,0 +1,7 @@
+# Explicit build inputs prevent .env, SQLite, uploads and local environments being sent.
+**
+!requirements.txt
+!app/
+!app/**
+**/__pycache__/
+**/*.pyc

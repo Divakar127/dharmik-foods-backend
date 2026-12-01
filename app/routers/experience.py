@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query, UploadFile, HTTPException, Request
+from fastapi import APIRouter, Depends, Path, Query, UploadFile, HTTPException, Request
 from pydantic import Field
 from datetime import timedelta
 from pymongo import ReturnDocument
@@ -99,6 +99,11 @@ def dashboard():
 @staff.get("/customers")
 def customers(q: str = Query(default="", max_length=120), page: int = Query(default=1, ge=1)):
     return experience.customers(q, page)
+
+@staff.get("/customers/{ident}")
+def customer_detail(ident: str = Path(pattern=r"^[a-f0-9]{32}$"), orders_page: int = Query(default=1, ge=1), logins_page: int = Query(default=1, ge=1)):
+    from app.customer_insights import detail
+    return detail(ident, orders_page, logins_page)
 
 @staff.get("/media/config")
 def media_config():

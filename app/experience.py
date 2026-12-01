@@ -65,12 +65,12 @@ class Homepage(Input):
 
 def default_homepage():
     content = [
-        ("everyday", "Real ingredients. Better everyday food choices.", "Stock your kitchen with familiar staples and thoughtful choices for every day.", "/campaigns/promo-v2/everyday.webp", "Everyday food. Rooted in tradition. Shop the pantry — illustrative campaign", "/#catalog"),
-        ("millets", "Small grains. A bigger place at your table.", "Rediscover ragi, little millet and everyday wholegrain favourites.", "/campaigns/promo-v2/millets.webp", "Make room for millets. Shop grains & millets — illustrative campaign", "/?category=Grains%20%26%20millets#catalog"),
-        ("nuts", "Small additions. Thoughtful everyday choices.", "Meet Diabetes-Friendly Picks: browse ingredients and nutrition with care.", "/campaigns/promo-v2/nuts.webp", "Know your food. Choose your balance. Compare ingredients — illustrative campaign", "/sugar-smart"),
-        ("tea", "Make a little time for your daily ritual.", "Ginger, tulsi and pantry infusions for a moment worth slowing down for.", "/campaigns/promo-v2/tea.webp", "A little time. A daily ritual. Shop drinks & infusions — illustrative campaign", "/?category=Drinks%20%26%20infusions#catalog"),
-        ("pottery", "From earth. For your everyday kitchen.", "Explore clay cookware and bring the craft of traditional cooking home.", "/campaigns/promo-v2/pottery.webp", "Clay cookware. Everyday tradition. Shop pottery — illustrative campaign", "/?category=Pottery#catalog"),
-        ("tradition", "Good food carries a story.", "Our purpose is to make traditional ingredients feel at home in a modern kitchen.", "/campaigns/promo-v2/tradition.webp", "Bring tradition to the table. Read our story — illustrative campaign", "/about"),
+        ("everyday", "Real ingredients. Better everyday food choices.", "Stock your kitchen with familiar staples and thoughtful choices for every day.", "/campaigns/promo-v3/everyday.webp", "Everyday pantry essentials with grains, coconut, honey, oil and almonds; Dharmik Foods logo — AI-generated illustrative campaign", "/#catalog"),
+        ("millets", "Small grains. A bigger place at your table.", "Rediscover ragi, little millet and everyday wholegrain favourites.", "/campaigns/promo-v3/millets.webp", "Grains for everyday meals: ragi, little millet and oats with Dharmik Foods logo — AI-generated illustrative campaign", "/?category=Grains%20%26%20millets#catalog"),
+        ("nuts", "Small additions. Thoughtful everyday choices.", "Meet Diabetes-Friendly Picks: browse ingredients and nutrition with care.", "/campaigns/promo-v3/nuts.webp", "Nuts and seeds in ceramic bowls with Dharmik Foods logo — AI-generated illustrative campaign", "/sugar-smart"),
+        ("tea", "Make a little time for your daily ritual.", "Ginger, tulsi and pantry infusions for a moment worth slowing down for.", "/campaigns/promo-v3/tea.webp", "Tulsi and ginger infusion with Dharmik Foods logo — AI-generated illustrative campaign", "/?category=Drinks%20%26%20infusions#catalog"),
+        ("pottery", "From earth. For your everyday kitchen.", "Explore clay cookware and bring the craft of traditional cooking home.", "/campaigns/promo-v3/pottery.webp", "Clay cookware and natural grains with Dharmik Foods logo — AI-generated illustrative campaign", "/?category=Pottery#catalog"),
+        ("tradition", "Good food carries a story.", "Our purpose is to make traditional ingredients feel at home in a modern kitchen.", "/campaigns/promo-v3/tradition.webp", "A traditional South Indian table with Dharmik Foods logo — AI-generated illustrative campaign", "/about"),
     ]
     return {"version": 1, "interval_seconds": 8, "slides": [{"id": ident, "title": title, "description": description, "image_url": image, "alt": alt, "href": href, "link_label": "Discover more", "enabled": True} for ident,title,description,image,alt,href in content]}
 
@@ -141,16 +141,9 @@ def unsubscribe(body):
     db.collection("newsletter_subscribers").update_one({"unsubscribe_hash": hashlib.sha256(body.token.encode()).hexdigest()}, {"$set": {"status": "unsubscribed", "unsubscribed_at": datetime.now(timezone.utc)}})
     return {"message": "Your newsletter preference has been updated."}
 
-@db.guarded
 def customers(q="", page=1):
-    query = {"$or": [{k: {"$regex": re.escape(q), "$options": "i"}} for k in ("name", "email", "phone")]} if q else {}
-    docs = list(db.collection("users").find(query).sort("created_at", -1).skip((page-1)*20).limit(20))
-    ids = [u["_id"] for u in docs]
-    counts = {row["_id"]: row["count"] for row in db.collection("orders").aggregate([
-        {"$match": {"user_id": {"$in": ids}}}, {"$group": {"_id": "$user_id", "count": {"$sum": 1}}}])} if ids else {}
-    return {"items": [{"id": u["_id"], "name": u["name"], "email": u["email"], "phone": u.get("phone", ""),
-        "phone_verified": u.get("phone_verified", False), "created_at": u["created_at"].isoformat(), "order_count": counts.get(u["_id"], 0)} for u in docs],
-        "total": db.collection("users").count_documents(query), "page": page, "page_size": 20}
+    from app.customer_insights import customers as listing
+    return listing(q, page)
 
 @db.guarded
 def dashboard():

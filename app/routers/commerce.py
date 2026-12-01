@@ -40,8 +40,17 @@ class WhatsAppVerify(Input):
     code: str = Field(pattern=r"^[0-9]{6}$")
     guest_token: str = Field(default="", max_length=128)
 
-class Profile(Input):
+class CustomerName(Input):
     name: str = Field(min_length=2, max_length=120)
+
+    @field_validator("name")
+    @classmethod
+    def real_name(cls, value):
+        if value.casefold() == "customer" or not re.search(r"[^\W\d_]", value) or any(ord(c) < 32 for c in value):
+            raise ValueError("Enter your name, not a placeholder")
+        return value
+
+class Profile(CustomerName):
     phone: str = Field(min_length=10, max_length=24)
 
     @field_validator("phone")
@@ -133,6 +142,10 @@ def google_callback(body: GoogleCallback, request: Request):
 @router.get("/auth/me")
 def me(current=Depends(user)):
     return commerce.public_user(current)
+
+@router.patch("/auth/name")
+def customer_name(body: CustomerName, current=Depends(user)):
+    return commerce.update_name(current, body.name)
 
 @router.patch("/auth/me")
 def profile(body: Profile, current=Depends(user)):
