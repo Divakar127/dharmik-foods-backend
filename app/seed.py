@@ -7,6 +7,7 @@ from app.core.config import settings
 from app import mongo_repository as repo
 from app.data import seed_products
 from app.schemas import ProductWrite, Category, Collection
+from app.taxonomy import CATEGORIES
 
 def seed():
     if settings.database_backend != "mongodb" or settings.database_name != "DharmicFoods" or settings.mongo_collection_prefix:
@@ -18,7 +19,7 @@ def seed():
         if repo.collection("products").find_one({"sku_key": body["sku"].casefold()}, {"_id": 1}) is None:
             repo.write_product(body)
             inserted += 1
-    for collection_name, values in (("categories", get_args(Category)), ("collections", get_args(Collection))):
+    for collection_name, values in (("categories", CATEGORIES), ("collections", get_args(Collection))):
         for index, name in enumerate(values):
             repo.collection(collection_name).update_one({"_id": name}, {"$setOnInsert": {"name": name, "sort_order": index, "active": True}}, upsert=True)
     manifest = json.loads((Path(__file__).parent / "photo_manifest.json").read_text(encoding="utf-8"))

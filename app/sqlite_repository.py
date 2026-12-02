@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from app.core.config import settings
 from app.data import seed_products
+from app.taxonomy import canonical_category, department_for, public_category_fields, aisle_values
 
 @contextmanager
 def connection():
@@ -34,6 +35,7 @@ def initialize():
 def decode(row):
     from app.merchandising import fields
     item = json.loads(row["body"])
+    item = public_category_fields(item)
     expired = bool(item["best_before"] and item["best_before"] < date.today().isoformat())
     return {**item, **fields(item), "id": row["id"], "version": row["version"], "currency": "INR", "available": item["stock"] > 0 and not item.get("force_sold_out", False) and not expired and item["status"] == "published"}
 
@@ -50,7 +52,7 @@ def get_product(product_id, staff=False):
         return attach([result], siblings)[0]
     return result
 
-def list_products(q="", category="", collection="", in_stock=False, sort="featured", page=1, page_size=12, staff=False, min_price=None, max_price=None):
+def list_products(q="", category="", collection="", in_stock=False, sort="featured", page=1, page_size=12, staff=False, min_price=None, max_price=None, department="", aisle="", family="", brand="", origin="", preparation="", taste_notes="", best_for=""):
     if collection == "Sugar Smart Pantry":
         collection = "Diabetes-Friendly Picks"
     with connection() as db:
@@ -62,13 +64,20 @@ def list_products(q="", category="", collection="", in_stock=False, sort="featur
         items = [p for p in items if Decimal(p["price"]) <= Decimal(str(max_price))]
     if not staff:
         items = [p for p in items if p["status"] == "published"]
+    for field,value in (("family_slug",family),("brand",brand),("origin",origin),("preparation",preparation),("taste_notes",taste_notes),("best_for",best_for)):
+        if value: items=[p for p in items if p.get(field, "").casefold() == value.casefold()]
     if q:
         from app.search import rank
         items = rank(q, items)
     if category:
-        items = [p for p in items if p["category"] == category]
+        items = [p for p in items if p["category"] == canonical_category(category)]
+    if aisle:
+        values = {canonical_category(value) for value in aisle_values(aisle)}
+        items = [p for p in items if p["category"] in values]
+    if department:
+        items = [p for p in items if department_for(p["category"]) == department]
     if collection:
-        items = [p for p in items if (p.get("sugar_smart") or p["collection"] == collection) and p["category"] != "Pottery"] if collection == "Diabetes-Friendly Picks" else [p for p in items if p["collection"] == collection]
+        items = [p for p in items if (p.get("sugar_smart") or p["collection"] == collection) and department_for(p["category"]) == "Food"] if collection == "Diabetes-Friendly Picks" else [p for p in items if p["collection"] == collection]
     if in_stock:
         items = [p for p in items if p["available"]]
     if sort == "price-asc":
@@ -92,6 +101,8 @@ def list_products(q="", category="", collection="", in_stock=False, sort="featur
     return {"items": selected, "total": total, "page": page, "page_size": page_size}
 
 def write_product(body, product_id=None, version=None):
+    from app.families import validate_product
+    validate_product(body)
     with connection() as db:
         db.execute("BEGIN IMMEDIATE")
         try:

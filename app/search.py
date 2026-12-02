@@ -7,8 +7,11 @@ to Atlas Search or Elasticsearch when the catalog exceeds 5,000 products.
 import re
 import unicodedata
 from difflib import SequenceMatcher
+from app.taxonomy import canonical_category, department_for
 
 GROUPS = [
+    ("horse gram", "horsegram", "hoursegram", "kollu", "kulthi", "கொள்ளு"),
+    ("honey", "thaen", "தேன்"),
     ("ragi", "finger millet", "kezhvaragu", "kelvaragu", "கேழ்வரகு", "ராகி"),
     ("little millet", "samai", "saamai", "சாமை"),
     ("almond", "almonds", "badam", "badaam", "பாதாம்"),
@@ -55,7 +58,10 @@ def rank(query, products):
             if compact in sku_key(product):
                 scored.append((1.0, product))
             continue  # Inventory identifiers must never be typo-corrected.
-        terms = [normalize(str(product.get(k, ""))) for k in ("name", "sku", "ingredients", "category", "variant_label", "pack_size")]
+        terms = [normalize(str(product.get(k, ""))) for k in ("name", "sku", "ingredients", "category", "variant_label", "pack_size", "family_slug", "variety_name", "brand", "preparation", "taste_notes", "best_for")]
+        if product.get("family_slug"):
+            terms.append(normalize(product["family_slug"].replace("-", " ")))
+        terms += [normalize(canonical_category(product.get("category", ""))), normalize(department_for(product.get("category", "")))]
         terms += [normalize(a) for a in product.get("search_aliases", [])]
         if product.get("sugar_smart") or product.get("collection") == "Diabetes-Friendly Picks":
             terms += list(SUGAR_TERMS)

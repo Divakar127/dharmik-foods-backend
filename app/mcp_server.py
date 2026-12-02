@@ -80,13 +80,13 @@ def create_server(config: MCPSettings | None = None, *, transport=None):
 
     @server.tool(annotations=read)
     async def search_products(
-        q: Annotated[str, Field(max_length=120)] = "", category: str = "", collection: str = "",
+        q: Annotated[str, Field(max_length=120)] = "", category: str = "", collection: str = "", department: Literal["", "Food", "Non-food"] = "",
         in_stock: bool = False, sort: Literal["featured", "price-asc", "price-desc", "name"] = "featured",
         page: PositiveInt = 1, page_size: Annotated[int, Field(ge=1, le=100)] = 12,
     ) -> dict:
         """Search published storefront products with pagination."""
         return await api.request("GET", "/api/v1/products", params=dict(
-            q=q, category=category, collection=collection, in_stock=in_stock,
+            q=q, category=category, collection=collection, department=department, in_stock=in_stock,
             sort=sort, page=page, page_size=page_size))
 
     @server.tool(annotations=read)

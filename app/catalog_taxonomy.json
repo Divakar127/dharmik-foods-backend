@@ -1,0 +1,300 @@
+{
+  "departments": [
+    {
+      "name": "Food",
+      "description": "Fresh produce, daily groceries and food essentials.",
+      "categories": [
+        {
+          "name": "Fruits",
+          "code": "FRU",
+          "icon": "fruit"
+        },
+        {
+          "name": "Vegetables",
+          "code": "VEG",
+          "icon": "vegetable"
+        },
+        {
+          "name": "Groceries",
+          "code": "GRC",
+          "icon": "grain"
+        },
+        {
+          "name": "Sugar",
+          "code": "SUG",
+          "icon": "jar"
+        },
+        {
+          "name": "Health care",
+          "code": "HLT",
+          "icon": "shield"
+        },
+        {
+          "name": "Spices",
+          "code": "SPC",
+          "icon": "jar"
+        },
+        {
+          "name": "Dry fruits, nuts & seeds",
+          "code": "DRY",
+          "icon": "seed"
+        },
+        {
+          "name": "Bakery",
+          "code": "BAK",
+          "icon": "grain"
+        },
+        {
+          "name": "Confectionery",
+          "code": "CNF",
+          "icon": "jar"
+        },
+        {
+          "name": "Ready to cook & fry",
+          "code": "RTC",
+          "icon": "pot"
+        },
+        {
+          "name": "Pickles, jams & sauces",
+          "code": "PJS",
+          "icon": "jar"
+        },
+        {
+          "name": "Oils & ghee",
+          "code": "OIL",
+          "icon": "bottle"
+        },
+        {
+          "name": "Beverages",
+          "code": "BEV",
+          "icon": "bottle"
+        },
+        {
+          "name": "Milk & dairy",
+          "code": "DAI",
+          "icon": "bottle"
+        },
+        {
+          "name": "Frozen foods",
+          "code": "FRZ",
+          "icon": "grid"
+        },
+        {
+          "name": "Ayurvedic",
+          "code": "AYU",
+          "icon": "leaf"
+        },
+        {
+          "name": "Eggs & dried fish",
+          "code": "EDF",
+          "icon": "grid"
+        },
+        {
+          "name": "Global foods",
+          "code": "GLB",
+          "icon": "grid"
+        },
+        {
+          "name": "Fresh bakery",
+          "code": "FBK",
+          "icon": "grain"
+        },
+        {
+          "name": "Live counter",
+          "code": "LIV",
+          "icon": "pot"
+        }
+      ]
+    },
+    {
+      "name": "Non-food",
+      "description": "Personal care, beauty, home and everyday living.",
+      "categories": [
+        {
+          "name": "Personal care",
+          "code": "PSC",
+          "icon": "user"
+        },
+        {
+          "name": "Home care",
+          "code": "HOM",
+          "icon": "grid"
+        },
+        {
+          "name": "Beauty care",
+          "code": "BTY",
+          "icon": "leaf"
+        },
+        {
+          "name": "Baby care",
+          "code": "BAB",
+          "icon": "shield"
+        },
+        {
+          "name": "Pet care",
+          "code": "PET",
+          "icon": "paw"
+        },
+        {
+          "name": "Kitchen vessels",
+          "code": "KIT",
+          "icon": "pot"
+        },
+        {
+          "name": "Pooja essentials",
+          "code": "POO",
+          "icon": "jar"
+        },
+        {
+          "name": "Nursery",
+          "code": "NUR",
+          "icon": "leaf"
+        }
+      ]
+    }
+  ],
+  "legacy_aliases": {
+    "Grains & millets": "Groceries",
+    "Pantry essentials": "Groceries",
+    "Nuts & seeds": "Dry fruits, nuts & seeds",
+    "Drinks & infusions": "Beverages",
+    "Pottery": "Kitchen vessels"
+  },
+  "shopping_departments": [
+    {
+      "id": "fresh",
+      "name": "Fruits & vegetables",
+      "short_name": "Fresh produce",
+      "icon": "vegetable",
+      "description": "Fruit, vegetables and fresh ingredients for the week.",
+      "categories": [
+        "Fruits",
+        "Vegetables"
+      ],
+      "image": "/departments/fresh-produce.webp",
+      "image_alt": "Representative fresh vegetables in a woven basket"
+    },
+    {
+      "id": "pantry",
+      "name": "Groceries & cooking",
+      "short_name": "Pantry",
+      "icon": "grain",
+      "description": "Grains, spices, oils and the ingredients you reach for every day.",
+      "categories": [
+        "Groceries",
+        "Sugar",
+        "Spices",
+        "Dry fruits, nuts & seeds",
+        "Pickles, jams & sauces",
+        "Oils & ghee",
+        "Global foods"
+      ],
+      "image": "/food/photos/millet.webp",
+      "image_alt": "Millet grains for the everyday pantry"
+    },
+    {
+      "id": "dairy-bakery",
+      "name": "Dairy & bakery",
+      "short_name": "Dairy & bakery",
+      "icon": "bottle",
+      "description": "Milk, dairy and fresh bakery for everyday meals.",
+      "categories": [
+        "Milk & dairy",
+        "Fresh bakery"
+      ]
+    },
+    {
+      "id": "snacks-drinks",
+      "name": "Snacks & drinks",
+      "short_name": "Snacks & drinks",
+      "icon": "jar",
+      "description": "Packaged bakery, sweet treats and your daily drinks.",
+      "categories": [
+        "Bakery",
+        "Confectionery",
+        "Beverages"
+      ],
+      "image": "/food/photos/tea.webp",
+      "image_alt": "Tea prepared for a daily drink ritual"
+    },
+    {
+      "id": "easy-meals",
+      "name": "Ready to cook & frozen",
+      "short_name": "Easy meals",
+      "icon": "pot",
+      "description": "Ready-to-cook ingredients, frozen favourites and more.",
+      "categories": [
+        "Ready to cook & fry",
+        "Frozen foods",
+        "Eggs & dried fish",
+        "Live counter"
+      ]
+    },
+    {
+      "id": "wellness",
+      "name": "Health & wellness",
+      "short_name": "Wellness",
+      "icon": "shield",
+      "description": "Explore health essentials and traditional Ayurvedic products.",
+      "categories": [
+        "Health care",
+        "Ayurvedic"
+      ]
+    },
+    {
+      "id": "beauty",
+      "name": "Beauty & personal care",
+      "short_name": "Beauty & care",
+      "icon": "user",
+      "description": "Everyday care for your skin, hair and body.",
+      "categories": [
+        "Beauty care",
+        "Personal care"
+      ],
+      "image": "/about/beauty-care.webp",
+      "image_alt": "Illustrative arrangement of personal care products"
+    },
+    {
+      "id": "baby",
+      "name": "Baby care",
+      "short_name": "Baby care",
+      "icon": "shield",
+      "description": "Everyday essentials for the little ones in your family.",
+      "categories": [
+        "Baby care"
+      ]
+    },
+    {
+      "id": "home",
+      "name": "Home & kitchen",
+      "short_name": "Home & kitchen",
+      "icon": "pot",
+      "description": "Home care, kitchen vessels and pooja essentials.",
+      "categories": [
+        "Home care",
+        "Kitchen vessels",
+        "Pooja essentials"
+      ]
+    },
+    {
+      "id": "pets",
+      "name": "Pet care",
+      "short_name": "Pet care",
+      "icon": "paw",
+      "description": "Care and essentials for your animal companions.",
+      "categories": [
+        "Pet care"
+      ]
+    },
+    {
+      "id": "garden",
+      "name": "Plants & garden",
+      "short_name": "Plants & garden",
+      "icon": "leaf",
+      "description": "Nursery plants and a little more green for your home.",
+      "categories": [
+        "Nursery"
+      ]
+    }
+  ]
+}

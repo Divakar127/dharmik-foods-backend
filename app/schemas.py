@@ -2,9 +2,10 @@ from datetime import date
 from decimal import Decimal
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from app.taxonomy import CATEGORIES, LEGACY_ALIASES, SKU_PATTERN, department_for
 
-Category = Literal["Grains & millets", "Nuts & seeds", "Pantry essentials", "Drinks & infusions", "Pottery"]
-Collection = Literal["Everyday nourishment", "Mindful sugar", "Hydration", "Balanced eating", "Diabetes-Friendly Picks"]
+Category = Literal[tuple(CATEGORIES) + tuple(LEGACY_ALIASES)]
+Collection = Literal["Everyday nourishment", "Mindful sugar", "Hydration", "Balanced eating", "Diabetes-Friendly Picks", "General essentials"]
 
 class ProductWrite(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, validate_default=True)
@@ -13,7 +14,7 @@ class ProductWrite(BaseModel):
     def canonical_collection(cls, value):
         return "Diabetes-Friendly Picks" if value == "Sugar Smart Pantry" else value
 
-    sku: str = Field(default="", max_length=40, pattern=r"^(?:DF-(?:GRM|NTS|PNY|DRK|POT)-[0-9]{6,})?$")
+    sku: str = Field(default="", max_length=40, pattern=SKU_PATTERN)
     name: str = Field(min_length=2, max_length=120)
     description: str = Field(min_length=10, max_length=3000)
     price: Decimal = Field(gt=0, le=1000000, decimal_places=2)
@@ -27,6 +28,12 @@ class ProductWrite(BaseModel):
     category: Category
     collection: Collection
     pack_size: str = Field(min_length=1, max_length=60)
+    family_slug: str = Field(default="", max_length=80, pattern=r"^(?:[a-z0-9]+(?:-[a-z0-9]+)*)?$")
+    variety_name: str = Field(default="", max_length=100)
+    brand: str = Field(default="", max_length=100)
+    preparation: str = Field(default="", max_length=100)
+    taste_notes: str = Field(default="", max_length=160)
+    best_for: str = Field(default="", max_length=160)
     variant_group: str = Field(default="", max_length=80, pattern=r"^(?:[a-z0-9][a-z0-9_-]{0,79})?$")
     variant_label: str = Field(default="", max_length=60)
     ingredients: str = Field(min_length=1, max_length=1500)
@@ -50,6 +57,12 @@ class ProductWrite(BaseModel):
     fibre_g: Decimal = Field(default=0, ge=0, le=100, decimal_places=2)
     sugar_g: Decimal = Field(default=0, ge=0, le=100, decimal_places=2)
     nutrition_basis: str = Field(default="per 100 g", min_length=1, max_length=60)
+
+    @field_validator("variety_name", "brand", "preparation", "taste_notes", "best_for", mode="before")
+    @classmethod
+    def tidy_family_fields(cls, value):
+        import re, unicodedata
+        return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", value)).strip() if isinstance(value, str) else value
 
     @field_validator("variant_group", mode="before")
     @classmethod
@@ -98,6 +111,15 @@ class ProductWrite(BaseModel):
 
     @model_validator(mode="after")
     def valid_nutrition(self):
+        if self.family_slug:
+            if not self.variety_name:
+                raise ValueError("A product family requires a distinct variety name; pack size is entered separately")
+            import hashlib
+            identity = "\x1f".join(value.casefold() for value in (self.family_slug, self.variety_name, self.brand))
+            self.variant_group = "fv-" + hashlib.sha256(identity.encode()).hexdigest()[:32]
+            self.variant_label = self.pack_size
+        elif self.variety_name or self.brand or self.preparation or self.taste_notes or self.best_for:
+            raise ValueError("Choose a product family before setting variety and brand details")
         if bool(self.variant_group) != bool(self.variant_label):
             raise ValueError("Set both a variety group and an option label, or leave both empty")
         if self.compare_at_price is not None and self.compare_at_price <= self.price:
@@ -106,8 +128,12 @@ class ProductWrite(BaseModel):
             raise ValueError("A product-specific HTTPS evidence source is required for a reported GI value")
         if self.carbohydrate_g is not None and self.sugar_g > self.carbohydrate_g:
             raise ValueError("Total sugars cannot exceed total carbohydrate")
-        if self.category == "Pottery" and (self.sugar_smart or self.glycemic_index is not None or self.collection != "Everyday nourishment"):
-            raise ValueError("Pottery cannot be included in a dietary collection or have a GI value")
+        if department_for(self.category) == "Non-food":
+            allowed = {"General essentials", "Everyday nourishment"} if self.category == "Pottery" else {"General essentials"}
+            if self.sugar_smart or self.glycemic_index is not None or self.collection not in allowed or any((self.protein_g, self.fibre_g, self.sugar_g, self.carbohydrate_g)):
+                raise ValueError("Non-food products must use General essentials and cannot have dietary claims or nutrition values")
+        elif self.collection == "General essentials":
+            raise ValueError("Choose a food collection for a food product")
         if self.protein_g + self.fibre_g + self.sugar_g > 100:
             raise ValueError("Combined nutrients cannot exceed 100 g")
         return self

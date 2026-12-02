@@ -11,6 +11,7 @@ from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 from app.core.config import settings
 from app.schemas import ProductWrite
+from app.taxonomy import category_values, department_values, public_category_fields, aisle_values
 
 _client = None
 
@@ -60,6 +61,7 @@ def initialize():
     collection("products").create_index([("status", 1), ("collection", 1)], name="public_collection")
     collection("products").create_index("price_amount", name="price_sort")
     collection("products").create_index([("variant_group", 1), ("status", 1)], name="product_varieties")
+    collection("products").create_index([("family_slug",1),("status",1),("variant_group",1)],name="family_discovery")
     collection("audit").create_index([("at", -1)], name="recent_activity")
     collection("audit").create_index("product_id", name="product_activity")
     collection("metadata").update_one({"_id": "application"}, {"$setOnInsert": {"name": "Dharmik Foods", "database": "DharmicFoods", "schema_version": 2, "created_at": datetime.now(timezone.utc)}}, upsert=True)
@@ -67,6 +69,7 @@ def initialize():
 def decode(doc):
     from app.merchandising import fields
     item = {key: doc[key] for key in ProductWrite.model_fields if key in doc}
+    item = public_category_fields(item)
     expired = bool(item.get("best_before") and item["best_before"] < date.today().isoformat())
     return {**item, **fields(item), "id": doc["_id"], "version": doc["version"], "currency": "INR", "available": item["stock"] > 0 and not item.get("force_sold_out", False) and not expired and item["status"] == "published"}
 
@@ -99,26 +102,37 @@ def attach_variants(items):
     return attach(items, siblings)
 
 @guarded
-def list_products(q="", category="", collection="", in_stock=False, sort="featured", page=1, page_size=12, staff=False, min_price=None, max_price=None):
+def list_products(q="", category="", collection="", in_stock=False, sort="featured", page=1, page_size=12, staff=False, min_price=None, max_price=None, department="", aisle="", family="", brand="", origin="", preparation="", taste_notes="", best_for=""):
     if collection == "Sugar Smart Pantry":
         collection = "Diabetes-Friendly Picks"
     query = {}
     if not staff:
         query["status"] = "published"
+    if family: query["family_slug"]=family.lower()
+    for field,value in (("brand",brand),("origin",origin),("preparation",preparation),("taste_notes",taste_notes),("best_for",best_for)):
+        if value: query[field] = {"$regex":"^"+re.escape(value)+"$","$options":"i"}
     if q:
         pass  # Relevance ranking below also supports Tamil, Tanglish and typos.
     if category:
-        query["category"] = category
+        query["category"] = {"$in": category_values(category)}
+    if aisle:
+        query.setdefault("$and", []).append({"category": {"$in": aisle_values(aisle)}})
+    if department:
+        values = department_values(department)
+        query["category"] = {"$in": [value for value in (category_values(category) if category else values) if value in values]}
     if collection:
         if collection == "Diabetes-Friendly Picks":
             query["$or"] = [{"sugar_smart": True}, {"collection": collection}]
-            query["category"] = {"$ne": "Pottery"} if not category else category
+            query.setdefault("$and", []).append({"category": {"$nin": department_values("Non-food")}})
+        elif collection == "General essentials":
+            query.setdefault("$and", []).append({"category": {"$in": department_values("Non-food")}})
         else:
             query["collection"] = collection
+            query.setdefault("$and", []).append({"category": {"$nin": department_values("Non-food")}})
     if in_stock:
         query.update({"stock": {"$gt": 0}, "status": "published"})
         query["force_sold_out"] = {"$ne": True}
-        query["$and"] = [{"$or": [{"best_before": None}, {"best_before": {"$gte": date.today().isoformat()}}]}]
+        query.setdefault("$and", []).append({"$or": [{"best_before": None}, {"best_before": {"$gte": date.today().isoformat()}}]})
     if min_price is not None or max_price is not None:
         query["price_amount"] = {}
         if min_price is not None:
@@ -157,6 +171,8 @@ def list_products(q="", category="", collection="", in_stock=False, sort="featur
 
 @guarded
 def write_product(body, product_id=None, version=None):
+    from app.families import validate_product
+    validate_product(body)
     body = ProductWrite.model_validate(body).model_dump(mode="json")
     now = datetime.now(timezone.utc)
     prepared = {**body, "sku_key": body["sku"].casefold(), "price_amount": Decimal128(Decimal(body["price"])), "updated_at": now}

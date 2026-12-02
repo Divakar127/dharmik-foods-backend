@@ -1,6 +1,8 @@
 """Product families are presentation groups; pricing, stock and carts retain SKU IDs."""
+import re
 from decimal import Decimal
 from fastapi import HTTPException
+from app.taxonomy import canonical_category
 
 
 def representatives(items, prefer_available=False):
@@ -26,8 +28,17 @@ def attach(items, siblings):
 def validate_family(item, siblings):
     if len(siblings) >= 24:
         raise HTTPException(422, "A product group supports up to 24 varieties")
-    if any(p["category"] != item["category"] for p in siblings):
-        raise HTTPException(422, "All varieties in a group must use the same food category")
-    label = item["variant_label"].casefold()
-    if any(p.get("variant_label", "").casefold() == label for p in siblings):
+    if any(canonical_category(p["category"]) != canonical_category(item["category"]) for p in siblings):
+        raise HTTPException(422, "All varieties in a group must use the same category")
+    label = pack_key(item["pack_size"]) if item.get("family_slug") else item["variant_label"].casefold()
+    if any((pack_key(p["pack_size"]) if item.get("family_slug") else p.get("variant_label", "").casefold()) == label for p in siblings):
         raise HTTPException(409, "This group already has that option label. Use a distinct variety or pack label")
+
+
+def pack_key(value):
+    text=re.sub(r"\s+", "", value).casefold()
+    match=re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)(kg|g|ml|l)",text)
+    if match:
+        amount=Decimal(match[1])*(1000 if match[2] in ("kg","l") else 1)
+        return str(amount.normalize())+("g" if match[2] in ("kg","g") else "ml")
+    return text

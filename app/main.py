@@ -3,7 +3,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app import repository
-from app.routers import inventory, products, commerce, experience, enquiries
+from app.routers import inventory, products, commerce, experience, enquiries, families
 from fastapi.staticfiles import StaticFiles
 from app.experience import UPLOAD_DIR
 
@@ -37,3 +37,5 @@ app.mount("/media", StaticFiles(directory=UPLOAD_DIR), name="media")
 @app.get("/health", tags=["Health"])
 def health():
     return repository.health()
+
+app.include_router(families.router, prefix="/api/v1")
