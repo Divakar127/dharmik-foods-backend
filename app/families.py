@@ -2,12 +2,44 @@
 import json
 from typing import Literal
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.core.config import settings
 from app.schemas import Category, ProductWrite
 from app.taxonomy import canonical_category
 
 Facet = Literal["brand", "origin", "preparation", "taste_notes", "best_for"]
+Lens = Literal["auto", "spectrum", "map", "table", "plot", "tiles", "tabs", "use", "none"]
+Axis = Literal["variety_group", "preparation", "brand", "origin", "taste_notes"]
+
+
+class ScaleSetting(BaseModel):
+    """Names a product's 1-5 level field for this family, e.g. Flavour: Mild → Robust or Smoke point: Low → High."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    label: str = Field(min_length=1, max_length=40)
+    low: str = Field(min_length=1, max_length=30)
+    high: str = Field(min_length=1, max_length=30)
+
+
+class FamilyDisplay(BaseModel):
+    """How the storefront explains the differences between varieties. Every mode works for any family."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str = Field(default="", max_length=80)
+    subtitle: str = Field(default="", max_length=160)
+    spectrum_scale: Literal["primary", "secondary"] = "primary"
+    map_rows: Axis = "variety_group"
+    map_columns: Axis = "preparation"
+    show_uses: bool = True
+    uses_title: str = Field(default="What are you cooking?", min_length=1, max_length=60)
+    primary: ScaleSetting = ScaleSetting(label="Flavour", low="Mild", high="Robust")
+    secondary: ScaleSetting = ScaleSetting(label="Cooking effort", low="Quick", high="Plan ahead")
+
+    @model_validator(mode="after")
+    def distinct_axes(self):
+        if self.map_rows == self.map_columns:
+            raise ValueError("Grid rows and columns must use different product fields")
+        return self
+
+
 class FamilyWrite(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     slug: str = Field(min_length=2, max_length=80, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -19,6 +51,9 @@ class FamilyWrite(BaseModel):
     featured: bool = False
     sort_order: int = Field(default=0, ge=0, le=10000)
     status: Literal["draft", "published"] = "draft"
+    local_name: str = Field(default="", max_length=100)
+    lens: Lens = "auto"
+    display: FamilyDisplay = Field(default_factory=FamilyDisplay)
     facets: list[Facet] = Field(default_factory=lambda:["brand", "origin"], max_length=5)
     version: int = Field(default=0, ge=0)
 
@@ -68,7 +103,7 @@ def products(staff=False,slug=None):
     from datetime import date
     query={"family_slug":slug if slug else {"$exists":True,"$ne":""}}
     if not staff: query["status"]="published"
-    fields={key:1 for key in ("family_slug","variety_name","brand","pack_size","origin","preparation","taste_notes","best_for","stock","force_sold_out","best_before","status","image_url")}
+    fields={key:1 for key in ("family_slug","variety_name","brand","pack_size","origin","preparation","taste_notes","best_for","stock","force_sold_out","best_before","status","image_url","variety_group","swatch","flavour_level")}
     values=list(db.collection("products").find(query,fields))
     for product in values:
         product["available"]=product["stock"]>0 and product["status"]=="published" and not product.get("force_sold_out",False) and not (product.get("best_before") and product["best_before"]<date.today().isoformat())
@@ -82,7 +117,10 @@ def describe(config, items):
     from app.varieties import pack_key
     sizes={pack_key(p["pack_size"]) for p in items}
     facets={field: sorted({p[field].casefold():p[field] for p in items if p.get(field)}.values(), key=str.casefold) for field in config["facets"]}
-    return {**config,"category":canonical_category(config["category"]),"image_url":config["image_url"] or next((p["image_url"] for p in items if p.get("image_url") and p["status"] == "published"), ""),
+    ordered=sorted(items,key=lambda p:(p.get("flavour_level") or 6,p.get("variety_name","").casefold()))
+    swatches=list({p.get("variety_name","").casefold():p["swatch"] for p in ordered if p.get("swatch") and p.get("variety_name")}.values())[:8]
+    groups=list(dict.fromkeys(p["variety_group"] for p in items if p.get("variety_group")))
+    return {"local_name":"","lens":"auto",**config,"display":FamilyDisplay(**config.get("display") or {}).model_dump(),"swatches":swatches,"groups":groups,"category":canonical_category(config["category"]),"image_url":config["image_url"] or next((p["image_url"] for p in items if p.get("image_url") and p["status"] == "published"), ""),
             "variety_count":len(variants),"available_variety_count":len(available),"brand_count":len(brands),"pack_size_count":len(sizes),"sku_count":len(items),"facet_options":facets}
 
 

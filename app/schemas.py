@@ -34,6 +34,10 @@ class ProductWrite(BaseModel):
     preparation: str = Field(default="", max_length=100)
     taste_notes: str = Field(default="", max_length=160)
     best_for: str = Field(default="", max_length=160)
+    variety_group: str = Field(default="", max_length=60)
+    swatch: str = Field(default="", pattern=r"^(?:#[0-9a-fA-F]{6})?$")
+    flavour_level: int = Field(default=0, ge=0, le=5)
+    effort_level: int = Field(default=0, ge=0, le=5)
     variant_group: str = Field(default="", max_length=80, pattern=r"^(?:[a-z0-9][a-z0-9_-]{0,79})?$")
     variant_label: str = Field(default="", max_length=60)
     ingredients: str = Field(min_length=1, max_length=1500)
@@ -58,7 +62,7 @@ class ProductWrite(BaseModel):
     sugar_g: Decimal = Field(default=0, ge=0, le=100, decimal_places=2)
     nutrition_basis: str = Field(default="per 100 g", min_length=1, max_length=60)
 
-    @field_validator("variety_name", "brand", "preparation", "taste_notes", "best_for", mode="before")
+    @field_validator("variety_name", "brand", "preparation", "taste_notes", "best_for", "variety_group", mode="before")
     @classmethod
     def tidy_family_fields(cls, value):
         import re, unicodedata
@@ -118,7 +122,7 @@ class ProductWrite(BaseModel):
             identity = "\x1f".join(value.casefold() for value in (self.family_slug, self.variety_name, self.brand))
             self.variant_group = "fv-" + hashlib.sha256(identity.encode()).hexdigest()[:32]
             self.variant_label = self.pack_size
-        elif self.variety_name or self.brand or self.preparation or self.taste_notes or self.best_for:
+        elif self.variety_name or self.brand or self.preparation or self.taste_notes or self.best_for or self.variety_group or self.swatch or self.flavour_level or self.effort_level:
             raise ValueError("Choose a product family before setting variety and brand details")
         if bool(self.variant_group) != bool(self.variant_label):
             raise ValueError("Set both a variety group and an option label, or leave both empty")
@@ -150,6 +154,8 @@ class ProductOption(ProductWrite):
 
 class Product(ProductOption):
     variants: list[ProductOption] = Field(default_factory=list, max_length=24)
+    family_name: str = ""
+    family_variety_count: int = 0
 
 class ProductPage(BaseModel):
     items: list[Product]

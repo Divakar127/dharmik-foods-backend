@@ -27,13 +27,30 @@ def filters(family: str = Query(default="",max_length=80), brand: str = Query(de
         raise HTTPException(422, "Minimum price must not exceed maximum price")
     return dict(family=family,brand=brand,origin=origin,preparation=preparation,taste_notes=taste_notes,best_for=best_for,aisle=aisle, q=q, category=category, collection=collection, in_stock=in_stock, min_price=min_price, max_price=max_price, sort=sort, page=page, page_size=page_size, department=department)
 
+def with_family(items):
+    """Label family SKUs with their range name and live variety count for storefront cards."""
+    if not any(item.get("family_slug") for item in items):
+        return items
+    from app import families
+    summary = {family["slug"]: family for family in families.directory()}
+    for item in items:
+        family = summary.get(item.get("family_slug") or "")
+        if family:
+            item["family_name"] = family["name"]
+            item["family_variety_count"] = family["variety_count"]
+    return items
+
 @router.get("/products", response_model=ProductPage)
 def products(params: dict = Depends(filters)):
-    return repository.list_products(**params)
+    page = repository.list_products(**params)
+    with_family(page["items"])
+    return page
 
 @router.get("/products/{product_id}", response_model=Product)
 def product(product_id: int):
-    return repository.get_product(product_id)
+    item = repository.get_product(product_id)
+    with_family([item])
+    return item
 
 staff = APIRouter(prefix="/warehouse", tags=["Warehouse"], dependencies=[Depends(require_staff)])
 
