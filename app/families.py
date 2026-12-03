@@ -67,6 +67,9 @@ class FamilyWrite(BaseModel):
     def image(cls, value):
         if value in {f"/varieties/{name}-{width}.webp" for name in ("horse-gram","honey") for width in (480,960)}:
             return value
+        import re
+        if re.fullmatch(r"/families/[a-z0-9]+(?:-[a-z0-9]+)*\.webp", value):
+            return value  # Family artwork shipped with the storefront (public/families).
         return ProductWrite.safe_image(value)
 
 
@@ -120,7 +123,17 @@ def describe(config, items):
     ordered=sorted(items,key=lambda p:(p.get("flavour_level") or 6,p.get("variety_name","").casefold()))
     swatches=list({p.get("variety_name","").casefold():p["swatch"] for p in ordered if p.get("swatch") and p.get("variety_name")}.values())[:8]
     groups=list(dict.fromkeys(p["variety_group"] for p in items if p.get("variety_group")))
-    return {"local_name":"","lens":"auto",**config,"display":FamilyDisplay(**config.get("display") or {}).model_dump(),"swatches":swatches,"groups":groups,"category":canonical_category(config["category"]),"image_url":config["image_url"] or next((p["image_url"] for p in items if p.get("image_url") and p["status"] == "published"), ""),
+    # One entry per variety; its image is the first published pack photo, so cards can show each variety.
+    by_name={}
+    for p in ordered:
+        if not p.get("variety_name"):
+            continue
+        image=p.get("image_url","") if p.get("status")=="published" else ""
+        entry=by_name.setdefault(p["variety_name"].casefold(),{"name":p["variety_name"],"swatch":p.get("swatch",""),"group":p.get("variety_group",""),"image":image})
+        if not entry["image"] and image:
+            entry["image"]=image
+    varieties=list(by_name.values())[:60]
+    return {"local_name":"","lens":"auto",**config,"display":FamilyDisplay(**config.get("display") or {}).model_dump(),"swatches":swatches,"groups":groups,"varieties":varieties,"category":canonical_category(config["category"]),"image_url":config["image_url"] or next((p["image_url"] for p in items if p.get("image_url") and p["status"] == "published"), ""),
             "variety_count":len(variants),"available_variety_count":len(available),"brand_count":len(brands),"pack_size_count":len(sizes),"sku_count":len(items),"facet_options":facets}
 
 
