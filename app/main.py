@@ -3,7 +3,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app import repository
-from app.routers import inventory, products, commerce, experience, enquiries, families
+from app.routers import inventory, products, commerce, experience, enquiries, families, vendors
 from fastapi.staticfiles import StaticFiles
 from app.experience import UPLOAD_DIR
 
@@ -19,6 +19,8 @@ async def lifespan(app):
         initialize_delivery()
         from app.enquiries import initialize as initialize_enquiries
         initialize_enquiries()
+        from app.vendors import initialize as initialize_vendors
+        initialize_vendors()
     try:
         yield
     finally:
@@ -39,3 +41,5 @@ def health():
     return repository.health()
 
 app.include_router(families.router, prefix="/api/v1")
+
+app.include_router(vendors.router, prefix="/api/v1")

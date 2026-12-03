@@ -12,3 +12,4 @@ jobs:
       - run: python -m pip install -r requirements-dev.txt
       - run: python -m compileall -q app
       - run: python -m unittest discover -s tests -p test_catalog.py
+      - run: python -m unittest discover -s tests -p test_vendors.py

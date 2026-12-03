@@ -1,2 +1,4 @@
 -r requirements-mcp.txt
 httpx>=0.28,<1
+
+mongomock>=4.3,<5
