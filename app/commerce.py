@@ -76,22 +76,22 @@ def google_configured():
     return bool(settings.google_client_id and settings.google_client_secret.get_secret_value())
 
 @db.guarded
-def google_start():
+def google_start(redirect_uri=None, extra=None):
     if not google_configured():
         raise HTTPException(503, "Google sign-in needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in backend/.env")
     state, nonce, verifier = (secrets.token_urlsafe(32) for _ in range(3))
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-    db.collection("oauth_states").insert_one({"_id": digest(state), "nonce": nonce, "verifier": verifier, "expires_at": now() + timedelta(minutes=10)})
-    query = urlencode({"client_id": settings.google_client_id, "redirect_uri": settings.google_redirect_uri,
+    db.collection("oauth_states").insert_one({"_id": digest(state), "nonce": nonce, "verifier": verifier, "expires_at": now() + timedelta(minutes=10), **(extra or {})})
+    query = urlencode({"client_id": settings.google_client_id, "redirect_uri": redirect_uri or settings.google_redirect_uri,
         "response_type": "code", "scope": "openid email profile", "state": state, "nonce": nonce,
         "code_challenge": challenge, "code_challenge_method": "S256", "prompt": "select_account"})
     return {"url": "https://accounts.google.com/o/oauth2/v2/auth?" + query, "state": state}
 
-def verify_google(code, saved):
+def verify_google(code, saved, redirect_uri=None):
     try:
         response = requests.post("https://oauth2.googleapis.com/token", data={"client_id": settings.google_client_id,
             "client_secret": settings.google_client_secret.get_secret_value(), "code": code,
-            "code_verifier": saved["verifier"], "redirect_uri": settings.google_redirect_uri,
+            "code_verifier": saved["verifier"], "redirect_uri": redirect_uri or settings.google_redirect_uri,
             "grant_type": "authorization_code"}, timeout=10)
         response.raise_for_status()
         transport = GoogleRequest()
@@ -125,7 +125,7 @@ def public_user(user):
 def google_finish(state, code, guest_token=""):
     if not google_configured():
         raise HTTPException(503, "Google sign-in is not configured")
-    saved = db.collection("oauth_states").find_one_and_delete({"_id": digest(state), "expires_at": {"$gt": now()}})
+    saved = db.collection("oauth_states").find_one_and_delete({"_id": digest(state), "expires_at": {"$gt": now()}, "partner_request": {"$exists": False}})
     if not saved:
         raise HTTPException(401, "Sign-in expired or was already used. Please try again.")
     claims = verify_google(code, saved)

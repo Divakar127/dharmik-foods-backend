@@ -24,6 +24,8 @@ async def lifespan(app):
         initialize_vendors()
         from app.api_clients import initialize as initialize_api_clients
         initialize_api_clients()
+        from app.partner_oauth import initialize as initialize_partner_oauth
+        initialize_partner_oauth()
     async with AsyncExitStack() as stack:
         if remote_mcp is not None:
             await stack.enter_async_context(remote_mcp.running())
@@ -92,4 +94,6 @@ app.include_router(api_clients_router.router, prefix="/api/v1")
 # Partner agents: remote MCP at /mcp (and its /.well-known metadata). Mounted last so
 # every API route above takes precedence.
 if remote_mcp is not None:
+    from app.routers import partner_oauth as partner_oauth_router  # imports the MCP SDK, so only when enabled
+    app.include_router(partner_oauth_router.router)
     app.mount("/", remote_mcp)

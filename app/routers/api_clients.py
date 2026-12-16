@@ -48,3 +48,17 @@ def revoke_key(ident: str = Ident, key_id: str = Path(pattern=r"^[a-f0-9]{32}$")
 def activity(client_id: str = Query(default="", pattern=r"^$|^[a-f0-9]{32}$"), writes_only: bool = False,
              page: int = Query(default=1, ge=1, le=1000)):
     return api_clients.list_activity(client_id, writes_only, page)
+
+
+@router.get("/api-clients/{ident}/connections")
+def connections(ident: str = Ident):
+    """Apps connected to this partner through OAuth (Claude.ai, ChatGPT connectors and similar)."""
+    from app import partner_oauth
+    api_clients.get_client(ident)
+    return {"items": partner_oauth.list_connections(ident)}
+
+
+@router.delete("/api-clients/{ident}/connections/{grant_id}")
+def revoke_connection(ident: str = Ident, grant_id: str = Path(pattern=r"^[a-f0-9]{32}$")):
+    from app import partner_oauth
+    return partner_oauth.revoke_connection(ident, grant_id)

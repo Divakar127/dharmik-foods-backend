@@ -158,7 +158,39 @@ Writes run through the same repository code as the warehouse, so validation, tra
 | `STOREFRONT_REVALIDATE_URL` | Storefront `https://…/api/revalidate` endpoint; leave empty to disable |
 | `STOREFRONT_REVALIDATE_SECRET` | Shared secret (24+ characters), also set on the storefront |
 
-Keys carry production write access. Give each partner only the scopes it needs, and revoke keys when a partnership ends. Vendor-scoped access (own products only) and OAuth sign-in for connector UIs are planned.
+Keys carry production write access. Give each partner only the scopes it needs, and revoke keys when a partnership ends. Vendor-scoped access (own products only) is planned.
+
+### OAuth sign-in for connector screens (Claude.ai, ChatGPT)
+
+Connector screens can't send a custom header, so the same `/mcp` endpoint also acts as an OAuth 2.1 server. A partner adds a custom connector with only the `/mcp` address. The app then:
+
+1. discovers the server (`/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server`);
+2. registers itself (`/register`);
+3. opens the Dharmik sign-in page (`/oauth/partner/sign-in`).
+
+On that page the partner approves the connection, either with one of its API keys or with Google. Google works only for emails staff listed under **Google sign-in emails** on the partner. After approval the app exchanges the code with PKCE at `/token`.
+
+- Access tokens (`dma_…`) last one hour. Refresh tokens (`dmr_…`) last 30 days and rotate on every use. Only hashes are stored.
+- A connection never gets more than the partner's scopes, and every call rechecks the partner.
+- A connection stops working immediately when staff disconnect it, suspend the partner, remove a scope, or revoke the key used to approve it. Staff disconnect it under **Connected apps** in the warehouse.
+- Apps may register redirects only on the hosts in `PARTNER_OAUTH_REDIRECT_HOSTS` (HTTPS, including subdomains), or on localhost for desktop agents.
+- Each approval is recorded as `connect_app` in the partner's activity.
+
+| Setting | Purpose |
+| --- | --- |
+| `PARTNER_GOOGLE_SIGN_IN` | Show "Continue with Google" on the sign-in page (default `false`) |
+| `PARTNER_OAUTH_REDIRECT_HOSTS` | Comma-separated HTTPS hosts apps may redirect to (default: Claude and ChatGPT domains) |
+
+To turn on Google sign-in:
+
+1. Add `<PUBLIC_API_URL>/oauth/partner/google/callback` as an authorized redirect URI on the existing Google OAuth client (`GOOGLE_CLIENT_ID`).
+2. Set `PARTNER_GOOGLE_SIGN_IN=true`.
+
+Shopper and partner Google sign-ins use separate, non-interchangeable states.
+
+```powershell
+.venv/Scripts/python.exe -m unittest discover -s tests -p test_partner_oauth.py
+```
 
 ```powershell
 .venv/Scripts/python.exe -m unittest discover -s tests -p test_remote_mcp.py

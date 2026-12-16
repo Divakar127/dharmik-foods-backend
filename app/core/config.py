@@ -33,6 +33,12 @@ class Settings(BaseSettings):
     # advertised to clients as the protected resource and must be HTTPS in production.
     remote_mcp_enabled: bool = True
     public_api_url: str = "http://localhost:8000"
+    # Partner OAuth: offer "Sign in with Google" on the connector sign-in page. Needs
+    # <PUBLIC_API_URL>/oauth/partner/google/callback added to the Google OAuth client.
+    partner_google_sign_in: bool = False
+    # Apps may only register OAuth redirects on these HTTPS hosts (and their subdomains), or on
+    # localhost for desktop agents. Comma-separated.
+    partner_oauth_redirect_hosts: str = "claude.ai,claude.com,chatgpt.com,chat.openai.com,openai.com"
     # Optional: the storefront's on-demand revalidation hook, so warehouse and partner
     # changes appear on the store immediately rather than within its 60-second cache.
     storefront_revalidate_url: str = ""

@@ -32,6 +32,8 @@ SCOPES: dict[str, str] = {
 Scope = Literal["catalog:read", "products:write", "inventory:write", "pricing:write", "products:delete",
                 "families:write", "homepage:write", "delivery:write", "insights:read", "customers:read"]
 KEY_PREFIX = "dmk_"
+EMAIL = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
+MAX_SIGN_IN_EMAILS = 20
 MAX_ACTIVE_KEYS = 5
 ACTIVITY_DAYS = 180
 
@@ -44,6 +46,16 @@ def hash_key(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
+def clean_emails(values):
+    """Lower-cased, de-duplicated Google sign-in emails for a partner."""
+    import re
+    cleaned = sorted({v.strip().lower() for v in values if v.strip()})
+    for value in cleaned:
+        if len(value) > 254 or not re.match(EMAIL, value):
+            raise ValueError(f"Not a valid email address: {value}")
+    return cleaned
+
+
 class Input(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -54,11 +66,17 @@ class ClientCreate(Input):
     notes: str = Field(default="", max_length=1000)
     scopes: list[Scope] = Field(default_factory=lambda: ["catalog:read"], max_length=len(SCOPES))
     rate_limit_per_minute: int = Field(default=60, ge=5, le=600)
+    sign_in_emails: list[str] = Field(default_factory=list, max_length=MAX_SIGN_IN_EMAILS)
 
     @field_validator("scopes")
     @classmethod
     def unique(cls, values):
         return sorted(set(values))
+
+    @field_validator("sign_in_emails")
+    @classmethod
+    def emails(cls, values):
+        return clean_emails(values)
 
 
 class ClientPatch(Input):
@@ -69,11 +87,17 @@ class ClientPatch(Input):
     scopes: list[Scope] | None = Field(default=None, max_length=len(SCOPES))
     rate_limit_per_minute: int | None = Field(default=None, ge=5, le=600)
     status: Literal["active", "suspended"] | None = None
+    sign_in_emails: list[str] | None = Field(default=None, max_length=MAX_SIGN_IN_EMAILS)
 
     @field_validator("scopes")
     @classmethod
     def unique(cls, values):
         return None if values is None else sorted(set(values))
+
+    @field_validator("sign_in_emails")
+    @classmethod
+    def emails(cls, values):
+        return None if values is None else clean_emails(values)
 
 
 class KeyCreate(Input):
@@ -113,6 +137,7 @@ def initialize():
     activity().create_index([("client_id", ASCENDING), ("at", DESCENDING)], name="client_recent")
     activity().create_index("at", expireAfterSeconds=ACTIVITY_DAYS * 86400, name="retention")
     db.collection("api_rate").create_index("expires_at", expireAfterSeconds=0, name="expiry")
+    clients().create_index("sign_in_emails", name="sign_in_emails")
 
 
 def key_view(doc):
@@ -124,6 +149,7 @@ def key_view(doc):
 
 def client_view(doc, key_docs=None):
     view = {k: doc.get(k) for k in ("name", "contact_email", "notes", "scopes", "rate_limit_per_minute", "status", "version", "created_by")}
+    view["sign_in_emails"] = doc.get("sign_in_emails", [])
     view["id"] = doc["_id"]
     view["kind"] = doc.get("kind", "partner")
     view["created_at"] = doc["created_at"].isoformat()
@@ -150,8 +176,22 @@ def get_client(ident):
     return client_view(doc, list(keys().find({"client_id": ident}).sort("created_at", DESCENDING)))
 
 
+def ensure_emails_free(emails, ident=None):
+    """A Google account can sign in for one partner only."""
+    if not emails:
+        return
+    query = {"sign_in_emails": {"$in": emails}}
+    if ident:
+        query["_id"] = {"$ne": ident}
+    other = clients().find_one(query, {"name": 1, "sign_in_emails": 1})
+    if other:
+        taken = sorted(set(emails) & set(other.get("sign_in_emails", [])))
+        raise HTTPException(409, f"{', '.join(taken)} already signs in for {other['name']}")
+
+
 @db.guarded
 def create_client(body: ClientCreate, by="warehouse"):
+    ensure_emails_free(body.sign_in_emails)
     at = now()
     doc = {"_id": uuid4().hex, **body.model_dump(), "kind": "partner", "status": "active", "version": 1,
            "created_at": at, "updated_at": at, "created_by": by}
@@ -162,6 +202,8 @@ def create_client(body: ClientCreate, by="warehouse"):
 @db.guarded
 def update_client(ident, body: ClientPatch):
     changes = {k: v for k, v in body.model_dump(exclude={"version"}).items() if v is not None}
+    if body.sign_in_emails:
+        ensure_emails_free(body.sign_in_emails, ident)
     doc = clients().find_one_and_update({"_id": ident, "version": body.version},
                                         {"$set": {**changes, "updated_at": now()}, "$inc": {"version": 1}},
                                         return_document=ReturnDocument.AFTER)

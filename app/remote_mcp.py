@@ -1,7 +1,8 @@
 """Remote MCP endpoint for partner agents, served by the API at /mcp.
 
 Partners connect their own agents with an API key issued in the warehouse
-(Authorization: Bearer dmk_...). Every tool checks the client's scopes and rate
+(Authorization: Bearer dmk_...), or sign in through a connector screen with
+OAuth (see app/partner_oauth.py). Every tool checks the client's scopes and rate
 limit, runs the same validated service code as the warehouse, records the
 client in the audit trail, and publishes storefront-visible changes at once.
 """
@@ -13,7 +14,6 @@ from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 from mcp.server import MCPServer
 from mcp.server.auth.middleware.auth_context import get_access_token
-from mcp.server.auth.provider import AccessToken
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
@@ -21,7 +21,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from app import api_clients, storefront_sync
+from app import api_clients, partner_oauth, storefront_sync
 from app.core.actor import acting_as
 from app.core.config import settings
 from app.delivery import DeliverySettings
@@ -46,28 +46,12 @@ INSTRUCTIONS = (
 )
 
 
-class ApiKeyVerifier:
-    """Accepts Dharmik partner API keys as bearer tokens."""
-
-    async def verify_token(self, token: str) -> AccessToken | None:
-        try:
-            principal = await run_in_threadpool(api_clients.authenticate, token)
-        except HTTPException:
-            log.warning("API key verification unavailable (database error)")
-            return None
-        if principal is None:
-            return None
-        return AccessToken(token=token, client_id=principal.client_id, scopes=list(principal.scopes),
-                           claims={"name": principal.name, "key_id": principal.key_id,
-                                   "rate_limit_per_minute": principal.rate_limit_per_minute})
-
-
 def current_principal() -> api_clients.Principal:
     token = get_access_token()
     if token is None:
         raise ToolError("Authentication required")
     claims = token.claims or {}
-    return api_clients.Principal(client_id=token.client_id, name=claims.get("name", ""), scopes=tuple(token.scopes),
+    return api_clients.Principal(client_id=claims.get("partner_id", token.client_id), name=claims.get("name", ""), scopes=tuple(token.scopes),
                                  key_id=claims.get("key_id", ""), rate_limit_per_minute=claims.get("rate_limit_per_minute", 60))
 
 
@@ -139,8 +123,10 @@ def create_remote_server() -> MCPServer:
     base = settings.public_api_url
     server = MCPServer(
         "Dharmik Foods", instructions=INSTRUCTIONS, website_url="https://dharmik-foods-store.azurewebsites.net",
-        token_verifier=ApiKeyVerifier(),
-        auth=AuthSettings(issuer_url=base, resource_server_url=f"{base}/mcp", validate_token_resource=False),
+        auth_server_provider=partner_oauth.PartnerOAuthProvider(),
+        auth=AuthSettings(issuer_url=base, resource_server_url=f"{base}/mcp", validate_token_resource=False,
+                          client_registration_options=partner_oauth.registration_options(),
+                          revocation_options=partner_oauth.revocation_options()),
     )
 
     # ---- Any valid key ---------------------------------------------------------------
@@ -373,7 +359,9 @@ def create_remote_app(server: MCPServer):
 
     Stateless JSON mode: each request stands alone, so restarts and multiple
     instances need no shared session state. DNS-rebinding checks are off because
-    access requires an explicit bearer key, never ambient browser credentials.
+    access requires an explicit bearer token, never ambient browser credentials.
+    The app also serves the OAuth authorization server routes (/authorize, /token,
+    /register, /revoke and discovery metadata).
     """
     return server.streamable_http_app(
         streamable_http_path="/mcp", stateless_http=True, json_response=True, host="0.0.0.0",
