@@ -138,7 +138,7 @@ claude mcp add --transport http dharmik https://dharmik-foods-api.azurewebsites.
 | Scope | Tools |
 | --- | --- |
 | any valid key | `whoami`, `search_products`, `get_product`, `catalog_options`, `check_delivery` (shopper view) |
-| `catalog:read` | `list_catalog_products`, `get_catalog_product`, `list_inventory`, `list_product_changes`, `list_families`, `get_family`, `get_homepage`, `get_delivery_settings` |
+| `catalog:read` | `catalog_guide`, `get_family_profile`, `suggest_placement`, `check_product_draft`, `list_catalog_products`, `get_catalog_product`, `list_inventory`, `list_product_changes`, `list_families`, `get_family`, `get_homepage`, `get_delivery_settings` |
 | `products:write` | `create_product`, `update_product` |
 | `inventory:write` | `update_stock` |
 | `pricing:write` | `update_price` |
@@ -148,6 +148,27 @@ claude mcp add --transport http dharmik https://dharmik-foods-api.azurewebsites.
 | `delivery:write` | `update_delivery_settings` |
 | `insights:read` | `get_dashboard` |
 | `customers:read` | `search_customers` (private contact details) |
+
+**Catalog-aware product workflow.** Agents get the catalog's structure, not only its fields. The `add_product` prompt and the server instructions walk them through these tools (code in `app/product_guide.py`):
+
+- `catalog_guide` covers:
+  - departments, categories with their SKU codes and shopper aisles;
+  - what each collection is for;
+  - every family and its lens (spectrum bar, grid map, table, plot, tiles, tabs, use chips) and the fields each lens reads;
+  - what every field means;
+  - the facts an agent must ask a person for instead of inventing: price, stock, ingredients, allergens, origin, best-before, health claims.
+- `get_family_profile` returns, for one family:
+  - its two 1–5 scales in the family's own words (for example `flavour_level` = Taste, Light → Bold);
+  - its grid fields and the fields a new variety must set;
+  - the vocabulary already in use, so new varieties reuse it;
+  - every existing variety and pack.
+- `suggest_placement` ranks categories and families from words shared with live products, lists similar products and flags possible duplicates. It reports evidence strength (`strong` / `moderate` / `weak` / `none`); the agent decides.
+- `check_product_draft` is a dry run that returns:
+  - errors and warnings, including fields the family's lens needs (required when publishing), a category that differs from the family's, duplicates, and terms new to the family;
+  - questions for the user;
+  - the resulting department, aisle and SKU code.
+
+`create_product` and `update_product` run the same review. They refuse errors and return `review_warnings`.
 
 Writes run through the same repository code as the warehouse, so validation, transactions and version checks still apply. A stale `version` returns HTTP 409. Audit events record the actor as `api:<client id>`. After a storefront-visible write (products, families, homepage, delivery), the backend calls the storefront's `/api/revalidate` so shoppers see the change within seconds. The warehouse UI triggers the same refresh. Errors return the HTTP status and detail only; unexpected failures are logged, not returned.
 
