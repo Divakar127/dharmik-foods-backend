@@ -19,7 +19,7 @@ def seed():
             "category": "Pottery", "collection": "Everyday nourishment", "price": "699.00", "pack_size": "1 pot · sample 2 L size",
             "ingredients": "Terracotta clay; supplier composition to be verified", "allergens": "Not a food product. Verify food-contact safety with the supplier.",
             "origin": "India · sample origin", "storage": "Follow the supplier's seasoning and care instructions. Avoid sudden temperature changes. Dry fully before storage.",
-            "image_url": "/campaigns/pottery.webp", "image_credit": "AI-generated illustrative campaign image; sample cookware only.", "stock": 12, "location": "P-01", "status": "published",
+            "image_url": "/campaigns/pottery.webp", "image_credit": "Campaign image; sample cookware only.", "stock": 12, "location": "P-01", "status": "published",
             "nutrition_basis": "Not applicable — cookware", "search_aliases": ["மண்பானை", "மண் பானை", "manpaanai", "mannpaanai", "clay pot", "earthen pot"]}
         product = db.write_product(body)
         db.collection("products").update_one({"_id": product["id"]}, {"$set": {"sample_key": "pottery-v1"}})
