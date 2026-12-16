@@ -47,9 +47,13 @@ class PartnerOAuthTests(base.RemoteMCPTests):
         self.assertEqual(location.path, "/oauth/partner/sign-in")
         return f"{location.path}?{location.query}", verifier
 
-    async def approve_with_key(self, sign_in, key):
+    async def approve_with_key(self, sign_in, key, origin=None):
+        """Post the key form the way a browser does: with the Origin header the sign-in page's policy allows."""
         request = parse_qs(urlparse(sign_in).query)["request"][0]
-        return await self.http.post("/oauth/partner/sign-in", data={"request": request, "action": "approve", "key": key})
+        page = await self.http.get(sign_in)
+        self.assertEqual(page.headers.get("referrer-policy"), "same-origin")
+        headers = {"Origin": origin or self.settings.public_api_url, "Sec-Fetch-Site": "same-origin"}
+        return await self.http.post("/oauth/partner/sign-in", data={"request": request, "action": "approve", "key": key}, headers=headers)
 
     def code_from(self, response, state="xyz"):
         self.assertEqual(response.status_code, 303, response.text)
@@ -188,6 +192,10 @@ class PartnerOAuthTests(base.RemoteMCPTests):
         cross = await self.http.post("/oauth/partner/sign-in", data={"request": request, "key": key["key"]},
                                      headers={"Origin": "https://evil.example"})
         self.assertEqual(cross.status_code, 403)
+        # "Origin: null" (a page under no-referrer) passes only when the browser marks the post same-origin.
+        opaque = await self.http.post("/oauth/partner/sign-in", data={"request": request, "key": key["key"]},
+                                      headers={"Origin": "null", "Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(opaque.status_code, 403)
         self.assertEqual((await self.http.get("/oauth/partner/sign-in?request=nope")).status_code, 400)
         for _ in range(5):
             last = await self.approve_with_key(sign_in, "dmk_" + "y" * 43)

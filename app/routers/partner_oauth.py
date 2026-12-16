@@ -14,9 +14,23 @@ SECURITY_HEADERS = {
     "Cache-Control": "no-store",
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'",
     "X-Frame-Options": "DENY",
-    "Referrer-Policy": "no-referrer",
+    # Not "no-referrer": under that policy browsers send "Origin: null" with the key form, and the
+    # same-origin check below rejected every real sign-in. "same-origin" still never sends the
+    # sign-in URL (which carries the request id) to another site.
+    "Referrer-Policy": "same-origin",
     "X-Content-Type-Options": "nosniff",
 }
+
+
+def same_origin_post(http: Request) -> bool:
+    """The key form was posted from our own sign-in page (CSRF guard)."""
+    origin = (http.headers.get("origin") or "").rstrip("/")
+    if not origin:
+        return True
+    if origin == settings.public_api_url.rstrip("/"):
+        return True
+    # Pages served before the policy change still post "Origin: null"; browsers mark those same-origin.
+    return origin == "null" and http.headers.get("sec-fetch-site") == "same-origin"
 
 STYLE = """
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f5f3ec;color:#1f2a1f;
@@ -89,8 +103,7 @@ def sign_in(request: str = ""):
 
 @router.post("/sign-in")
 def submit(http: Request, request: str = Form(""), action: str = Form("approve"), key: str = Form("")):
-    origin = http.headers.get("origin")
-    if origin and origin.rstrip("/") != settings.public_api_url.rstrip("/"):
+    if not same_origin_post(http):
         return problem("This form must be submitted from the Dharmik Foods sign-in page.", 403)
     if action == "deny":
         url = partner_oauth.deny(request) if request else None
