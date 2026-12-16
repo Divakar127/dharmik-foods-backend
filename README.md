@@ -6,7 +6,7 @@ Independent FastAPI service for the customer storefront and staff warehouse. Mon
 
 For Docker and Azure container settings, see [DOCKER.md](DOCKER.md).
 
-Requires Python 3.10+ and MongoDB Atlas or a replica set supporting transactions. From this repository:
+Requires Python 3.11+ and MongoDB Atlas or a replica set supporting transactions. From this repository:
 
 ```powershell
 python -m venv .venv
@@ -55,11 +55,11 @@ See `.env.example`. For deployed services set `CORS_ORIGINS` to the storefront a
 
 Local uploads use `storage/uploads` and require persistent storage in deployment. For Azure set `MEDIA_STORAGE=azure`, `AZURE_STORAGE_CONNECTION_STRING`, `AZURE_MEDIA_CONTAINER` and `AZURE_MEDIA_PUBLIC_BASE_URL`. Use a public HTTPS delivery URL without SAS credentials; provision the container's public delivery permissions separately. Runtime uploads, database files and local secrets are intentionally ignored by Git.
 
-Billing creates unpaid orders. Payments, stock reservation, dispatch and multi-tenant isolation remain future work. A local MCP adapter is available; see below.
+Billing creates unpaid orders. Payments, stock reservation, dispatch and multi-tenant isolation remain future work. A local MCP adapter and a hosted partner MCP endpoint are available; see below.
 
 ## Local MCP adapter
 
-Install the optional MCP dependencies using Python 3.11+ (the API alone still supports Python 3.10):
+The MCP dependencies are part of `requirements.txt` and need Python 3.11+ (Docker and CI use 3.12):
 
 ```powershell
 .venv/Scripts/python.exe -m pip install -r requirements-mcp.txt
@@ -103,7 +103,7 @@ Both saves require the current version. A stale save returns HTTP 409 without ov
 
 Every operation calls the existing API, retaining publication rules, staff authentication, validation, transactions, audit records and version conflicts. Credentials are never model arguments. Public requests do not receive the warehouse key. Redirects are rejected. Tool errors expose HTTP status codes without backend response bodies. Update is a full replacement of editable fields; first fetch the staff product and preserve fields that should remain. Update and delete require the current version; on HTTP 409, fetch again and review the concurrent edits before retrying. Create defaults to draft.
 
-Only enable staff mode for trusted local MCP clients. Staff mode exposes private customer contact details through the pantry customer tool. A host with write tools can modify production data using the configured staff identity. Tool annotations and confirmation wording are guidance to hosts, not an authorization control. This adapter does not expose order operations, payments, remote MCP hosting or per-user OAuth.
+Only enable staff mode for trusted local MCP clients. Staff mode exposes private customer contact details through the pantry customer tool. A host with write tools can modify production data using the configured staff identity. Tool annotations and confirmation wording are guidance to hosts, not an authorization control. This adapter does not expose order operations, payments or per-user OAuth. For partner access over the internet, use the remote endpoint below.
 
 ```powershell
 .venv/Scripts/python.exe -m unittest discover -s tests -p test_mcp.py
@@ -116,6 +116,52 @@ For pantry integration with the real API and disposable `qa_<random>_` MongoDB c
 
 ```powershell
 .venv/Scripts/python.exe -m unittest discover -s tests -p test_mcp_pantry_mongo.py
+```
+
+## Remote MCP for partners
+
+The API also serves a hosted MCP endpoint at `<PUBLIC_API_URL>/mcp` (Streamable HTTP, stateless, JSON responses). Partner companies connect their own agents to it with a per-client API key. Changes they make write to the same MongoDB as the warehouse, so they reach production immediately. The endpoint is mounted only on MongoDB with `REMOTE_MCP_ENABLED=true`. The `mcp` and `httpx` packages are in `requirements.txt`, which needs Python 3.11+.
+
+Staff manage clients on the warehouse **Partner API** page (`/partners`), or through `/api/v1/warehouse/api-clients` and `/api/v1/warehouse/api-activity`:
+
+- Create a client with scopes and a per-minute rate limit (5–600, default 60).
+- Issue keys (`dmk_…`). A key is shown once and stored only as a SHA-256 hash. Each client can hold up to 5 active keys.
+- Revoke individual keys, or suspend the client to block every key at once.
+- Review the activity log, which records every tool call (outcome, target, duration) for 180 days.
+
+Agents send `Authorization: Bearer dmk_…`. Missing or invalid keys get HTTP 401 with OAuth protected-resource metadata at `/.well-known/oauth-protected-resource/mcp`. Claude Code example:
+
+```powershell
+claude mcp add --transport http dharmik https://dharmik-foods-api.azurewebsites.net/mcp --header "Authorization: Bearer dmk_..."
+```
+
+| Scope | Tools |
+| --- | --- |
+| any valid key | `whoami`, `search_products`, `get_product`, `catalog_options`, `check_delivery` (shopper view) |
+| `catalog:read` | `list_catalog_products`, `get_catalog_product`, `list_inventory`, `list_product_changes`, `list_families`, `get_family`, `get_homepage`, `get_delivery_settings` |
+| `products:write` | `create_product`, `update_product` |
+| `inventory:write` | `update_stock` |
+| `pricing:write` | `update_price` |
+| `products:delete` | `delete_product` |
+| `families:write` | `create_family`, `update_family` |
+| `homepage:write` | `update_homepage` |
+| `delivery:write` | `update_delivery_settings` |
+| `insights:read` | `get_dashboard` |
+| `customers:read` | `search_customers` (private contact details) |
+
+Writes run through the same repository code as the warehouse, so validation, transactions and version checks still apply. A stale `version` returns HTTP 409. Audit events record the actor as `api:<client id>`. After a storefront-visible write (products, families, homepage, delivery), the backend calls the storefront's `/api/revalidate` so shoppers see the change within seconds. The warehouse UI triggers the same refresh. Errors return the HTTP status and detail only; unexpected failures are logged, not returned.
+
+| Setting | Purpose |
+| --- | --- |
+| `REMOTE_MCP_ENABLED` | Mount `/mcp` (default `true`; MongoDB only) |
+| `PUBLIC_API_URL` | Public HTTPS origin of this API, used for OAuth metadata |
+| `STOREFRONT_REVALIDATE_URL` | Storefront `https://…/api/revalidate` endpoint; leave empty to disable |
+| `STOREFRONT_REVALIDATE_SECRET` | Shared secret (24+ characters), also set on the storefront |
+
+Keys carry production write access. Give each partner only the scopes it needs, and revoke keys when a partnership ends. Vendor-scoped access (own products only) and OAuth sign-in for connector UIs are planned.
+
+```powershell
+.venv/Scripts/python.exe -m unittest discover -s tests -p test_remote_mcp.py
 ```
 
 ## Verification

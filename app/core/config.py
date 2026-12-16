@@ -29,6 +29,14 @@ class Settings(BaseSettings):
     database_name: str = Field(default="DharmicFoods", pattern=r"^DharmicFoods$")
     mongo_collection_prefix: str = Field(default="", pattern=r"^(qa_[a-f0-9]{12}_)?$")
     database_path: str = str(Path(__file__).resolve().parents[2] / "storage" / "dm.sqlite3")
+    # Remote MCP endpoint for partner agents (served at /mcp). The public URL is
+    # advertised to clients as the protected resource and must be HTTPS in production.
+    remote_mcp_enabled: bool = True
+    public_api_url: str = "http://localhost:8000"
+    # Optional: the storefront's on-demand revalidation hook, so warehouse and partner
+    # changes appear on the store immediately rather than within its 60-second cache.
+    storefront_revalidate_url: str = ""
+    storefront_revalidate_secret: SecretStr = SecretStr("")
     model_config = SettingsConfigDict(env_file=Path(__file__).resolve().parents[2] / ".env", extra="ignore")
 
     @field_validator("azure_media_public_base_url")
@@ -40,6 +48,19 @@ class Settings(BaseSettings):
         parsed = urlsplit(value)
         if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or any(c.isspace() for c in value):
             raise ValueError("Azure public media base must be HTTPS without credentials, query parameters or SAS tokens")
+        return value.rstrip("/")
+
+    @field_validator("public_api_url", "storefront_revalidate_url")
+    @classmethod
+    def plain_url(cls, value):
+        from urllib.parse import urlsplit
+        if not value:
+            return value
+        parsed = urlsplit(value)
+        local = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+        if (not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment
+                or any(c.isspace() for c in value) or not (parsed.scheme == "https" or (parsed.scheme == "http" and local))):
+            raise ValueError("Use an HTTPS URL (or local HTTP) without credentials or query parameters")
         return value.rstrip("/")
 
 settings = Settings()

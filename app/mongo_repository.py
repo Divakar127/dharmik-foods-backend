@@ -12,6 +12,7 @@ from pymongo.write_concern import WriteConcern
 from app.core.config import settings
 from app.schemas import ProductWrite
 from app.taxonomy import category_values, department_values, public_category_fields, aisle_values
+from app.core.actor import current_actor
 
 _client = None
 
@@ -77,7 +78,7 @@ def next_id(name, session):
     return collection("counters").find_one_and_update({"_id": name}, {"$inc": {"value": 1}}, upsert=True, return_document=ReturnDocument.AFTER, session=session)["value"]
 
 def event(product_id, action, session):
-    collection("audit").insert_one({"_id": next_id("audit", session), "product_id": product_id, "action": action, "at": datetime.now(timezone.utc), "actor": "warehouse"}, session=session)
+    collection("audit").insert_one({"_id": next_id("audit", session), "product_id": product_id, "action": action, "at": datetime.now(timezone.utc), "actor": current_actor.get()}, session=session)
 
 def transaction(callback):
     with client().start_session() as session:

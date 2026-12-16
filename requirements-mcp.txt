@@ -1,3 +1,2 @@
+# The MCP SDK is now part of requirements.txt (the API serves /mcp); kept for older setup instructions.
 -r requirements.txt
-mcp>=2.3,<3
-httpx>=0.28,<1
