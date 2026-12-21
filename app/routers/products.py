@@ -40,16 +40,23 @@ def with_family(items):
             item["family_variety_count"] = family["variety_count"]
     return items
 
+def with_ratings(items):
+    from app.core.config import settings
+    if settings.database_backend == "mongodb":
+        from app import reviews
+        reviews.attach(items)
+    return items
+
 @router.get("/products", response_model=ProductPage)
 def products(params: dict = Depends(filters)):
     page = repository.list_products(**params)
-    with_family(page["items"])
+    with_ratings(with_family(page["items"]))
     return page
 
 @router.get("/products/{product_id}", response_model=Product)
 def product(product_id: int):
     item = repository.get_product(product_id)
-    with_family([item])
+    with_ratings(with_family([item]))
     return item
 
 staff = APIRouter(prefix="/warehouse", tags=["Warehouse"], dependencies=[Depends(require_staff)])

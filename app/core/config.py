@@ -10,12 +10,25 @@ class Settings(BaseSettings):
     razorpay_key_id: str = ""
     razorpay_key_secret: SecretStr = SecretStr("")
     razorpay_webhook_secret: SecretStr = SecretStr("")
+    # Optional courier booking and tracking through Shiprocket (an API user, not the main login).
+    shiprocket_email: str = ""
+    shiprocket_password: SecretStr = SecretStr("")
+    shiprocket_pickup_location: str = ""
+    shiprocket_webhook_token: SecretStr = SecretStr("")
+    shipping_default_weight_kg: float = Field(default=0.5, gt=0, le=50)
+    shipping_default_length_cm: int = Field(default=20, ge=1, le=200)
+    shipping_default_breadth_cm: int = Field(default=15, ge=1, le=200)
+    shipping_default_height_cm: int = Field(default=10, ge=1, le=200)
     whatsapp_access_token: SecretStr = SecretStr("")
     whatsapp_phone_number_id: str = Field(default="", pattern=r"^[0-9]*$")
     whatsapp_otp_template: str = Field(default="", pattern=r"^[a-z0-9_]*$")
     whatsapp_template_language: str = "en_US"
     whatsapp_graph_version: str = Field(default="v27.0", pattern=r"^v[0-9]+\.[0-9]+$")
     whatsapp_otp_secret: SecretStr = SecretStr("")
+    # Optional Meta-approved templates for opted-in customers: abandoned-cart and regular-order reminders.
+    # Each takes three body parameters and an optional URL button; see README "Customer retention".
+    whatsapp_cart_template: str = Field(default="", pattern=r"^[a-z0-9_]*$")
+    whatsapp_repeat_template: str = Field(default="", pattern=r"^[a-z0-9_]*$")
     google_client_secret: SecretStr = SecretStr("")
     google_redirect_uri: str = "http://localhost:3000/api/auth/google/callback"
     media_storage: Literal["local", "azure"] = "local"

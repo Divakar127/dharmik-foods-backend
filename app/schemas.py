@@ -151,6 +151,8 @@ class ProductOption(ProductWrite):
     currency: str = "INR"
     available: bool
     discount_percent: int = Field(default=0, ge=0, le=99)
+    rating_average: float | None = None
+    rating_count: int = 0
 
 class Product(ProductOption):
     variants: list[ProductOption] = Field(default_factory=list, max_length=24)

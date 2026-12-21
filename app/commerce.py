@@ -205,6 +205,8 @@ def merge_guest(user, guest_token, session=None):
         if len(quantities) > 50:
             raise HTTPException(409, "Your combined cart exceeds 50 different products. Remove some items and try again.")
         target["items"] = [{"product_id": k, "quantity": v} for k, v in quantities.items()]
+        if guest.get("coupon_code") and not target.get("coupon_code"):
+            target["coupon_code"] = guest["coupon_code"]
         save_cart(target, session)
         db.collection("carts").delete_one({"_id": guest_key}, session=session)
     if session is not None:
@@ -215,7 +217,7 @@ def merge_guest(user, guest_token, session=None):
 def amount(value):
     return str(Decimal(value).quantize(Decimal("0.01")))
 
-def quote(cart, session=None):
+def quote(cart, session=None, user=None):
     lines, issues, subtotal = [], [], Decimal("0")
     fingerprints = []
     for item in cart["items"]:
@@ -235,15 +237,35 @@ def quote(cart, session=None):
         if not product["available"] or product["stock"] < item["quantity"]:
             issues.append(f"{product['name']}: only {product['stock'] if product['available'] else 0} units available.")
         fingerprints.append([product["id"], item["quantity"], product["version"], product["price"], product["stock"], product["available"]])
+    discount, coupon_view = Decimal("0"), None
+    if cart.get("coupon_code"):
+        from app import coupons
+        discount, coupon, problem = coupons.evaluate(cart["coupon_code"], subtotal, user, session)
+        coupon_view = {"code": cart["coupon_code"], "valid": not problem, "message": problem,
+            "label": coupons.label(coupon) if coupon else "", "description": (coupon or {}).get("description", "")}
+        fingerprints.append(["coupon", cart["coupon_code"], amount(discount)])
+    points_view, points_discount = None, Decimal("0")
+    if user:
+        from app import loyalty
+        if loyalty.get(session)["enabled"]:
+            fresh = db.collection("users").find_one({"_id": user["_id"]}, {"points_balance": 1}, session=session) or {}
+            usable, value, info = loyalty.redemption(fresh, subtotal - discount, session)
+            applied = bool(cart.get("use_points")) and usable > 0
+            points_discount = value if applied else Decimal("0")
+            points_view = {**info, "applied": applied, "points_used": usable if applied else 0, "discount": amount(points_discount)}
+            fingerprints.append(["points", usable if applied else 0])
+    total = subtotal - discount - points_discount
     return {"items": lines, "version": cart["version"], "item_count": sum(i["quantity"] for i in cart["items"]),
-        "currency": "INR", "subtotal": amount(subtotal), "shipping": "0.00", "total": amount(subtotal),
+        "currency": "INR", "subtotal": amount(subtotal), "discount": amount(discount), "coupon": coupon_view,
+        "points": points_view, "points_discount": amount(points_discount),
+        "shipping": "0.00", "total": amount(total),
         "issues": issues, "can_checkout": bool(lines) and not issues,
         "quote_token": digest(json.dumps([cart["version"], fingerprints], sort_keys=True)),
         "billing_note": "Awaiting verified payment. Shipping is free. Stock is allocated after payment capture."}
 
 @db.guarded
 def get_cart(user, token):
-    return quote(load_cart(cart_key(user, token)))
+    return quote(load_cart(cart_key(user, token)), user=user)
 
 @db.guarded
 def set_cart_item(user, token, body):
@@ -263,7 +285,45 @@ def set_cart_item(user, token, body):
             raise HTTPException(422, "Your cart can contain at most 50 different products")
         cart["items"] = items
         save_cart(cart, session)
-        return quote(cart, session)
+        return quote(cart, session, user)
+    return db.transaction(commit)
+
+
+@db.guarded
+def set_coupon(user, token, code, version):
+    """Apply a promo code to the cart, or remove it with an empty code."""
+    from app import coupons
+    key = cart_key(user, token)
+    code = (code or "").strip().upper()
+    def commit(session):
+        cart = load_cart(key, session)
+        if cart["version"] != version:
+            raise HTTPException(409, "Your cart changed in another tab. Refresh it and try again.")
+        if code:
+            subtotal = Decimal(quote(cart, session)["subtotal"])
+            _, coupon, problem = coupons.evaluate(code, subtotal, user, session)
+            if problem:
+                raise HTTPException(422, problem)
+            cart["coupon_code"] = code
+        else:
+            cart.pop("coupon_code", None)
+        save_cart(cart, session)
+        return quote(cart, session, user)
+    return db.transaction(commit)
+
+@db.guarded
+def set_points(user, use, version):
+    """Choose whether loyalty points pay part of this cart."""
+    def commit(session):
+        cart = load_cart(cart_key(user, ""), session)
+        if cart["version"] != version:
+            raise HTTPException(409, "Your cart changed in another tab. Refresh it and try again.")
+        if use:
+            cart["use_points"] = True
+        else:
+            cart.pop("use_points", None)
+        save_cart(cart, session)
+        return quote(cart, session, user)
     return db.transaction(commit)
 
 @db.guarded
@@ -282,28 +342,91 @@ def create_order(user, body):
         if not any(a["pincode"] == body.address.postal_code and a.get("enabled", False) for a in coverage.get("areas", [])):
             raise HTTPException(422, "Delivery is not available for this PIN code. Please change your delivery address.")
         cart = load_cart(cart_key(user, ""), session)
-        summary = quote(cart, session)
+        summary = quote(cart, session, user)
         if not summary["can_checkout"]:
             raise HTTPException(409, "Your cart has unavailable items or is empty. Please review it.")
         if summary["version"] != body.cart_version or summary["quote_token"] != body.quote_token:
             raise HTTPException(409, "Prices, stock or your cart changed. Review the latest bill before continuing.")
+        if summary["coupon"] and not summary["coupon"]["valid"]:
+            raise HTTPException(409, f"Promo code {summary['coupon']['code']}: {summary['coupon']['message']} Remove it to continue.")
+        cod = body.payment_method == "cod"
+        if cod:
+            from app import store_settings
+            allowed, reason = store_settings.cod_eligibility(user, summary["total"], session)
+            if not allowed:
+                raise HTTPException(422, reason)
+        ident = uuid4().hex
+        from app import slots, reminders
+        delivery_slot = slots.reserve(getattr(body, "delivery_slot", None), session)
         sequence = db.next_id("order", session)
-        order = {"_id": uuid4().hex, "number": f"DF-{now().year}-{sequence:06d}", "user_id": user["_id"],
+        items = [{k: v for k, v in line.items() if k not in ("stock", "available")} for line in summary["items"]]
+        order = {"_id": ident, "number": f"DF-{now().year}-{sequence:06d}", "user_id": user["_id"],
             "idempotency_key": body.idempotency_key, "created_at": now(), "status": "awaiting_payment", "payment_status": "unpaid",
+            "payment_method": "cod" if cod else "online",
             "fulfillment_status": "on_hold", "inventory_reserved": False, "currency": "INR",
             "customer": {"name": user["name"], "email": user.get("email", ""), "phone": user["phone"], "phone_verified": user.get("phone_verified", False)},
-            "shipping_address": body.address.model_dump(), "items": [{k: v for k, v in line.items() if k not in ("stock", "available")} for line in summary["items"]],
-            "subtotal": summary["subtotal"], "shipping": summary["shipping"], "total": summary["total"],
-            "document_type": "unpaid_order_summary", "billing_note": summary["billing_note"]}
+            "shipping_address": body.address.model_dump(), "items": items,
+            "subtotal": summary["subtotal"], "discount": summary["discount"], "points_discount": summary["points_discount"],
+            "shipping": summary["shipping"], "total": summary["total"],
+            "document_type": "unpaid_order_summary", "billing_note": summary["billing_note"],
+            "events": [{"at": now(), "status": "placed", "note": "Cash on delivery order placed" if cod else "Order placed, awaiting payment", "actor": "customer"}]}
+        if summary["coupon"]:
+            from app import coupons
+            order["coupon"] = {"code": summary["coupon"]["code"], "label": summary["coupon"]["label"]}
+            coupons.redeem(summary["coupon"]["code"], user, ident, session)
+        if summary["points"] and summary["points"]["points_used"]:
+            from app import loyalty
+            loyalty.spend(user["_id"], ident, summary["points"]["points_used"], session)
+            order["points_redeemed"] = summary["points"]["points_used"]
+        if delivery_slot:
+            order["delivery_slot"] = delivery_slot
+        if reminders.recovered(cart):
+            order["recovered_from_reminder"] = True
+        if cod:
+            # Nothing to capture first, so stock is allocated as the order is placed.
+            from app import lots
+            for line in items:
+                if not lots.allocatable(line["product_id"], line["quantity"], session):
+                    raise HTTPException(409, f"{line['name']} just sold out. Review your cart.")
+                line["lots"] = lots.allocate(line["product_id"], line["quantity"], session, "cod_order_allocation")
+            order.update(status="confirmed", payment_status="cod_pending", fulfillment_status="processing", inventory_reserved=True,
+                billing_note="Cash on delivery. Please pay the courier when your order arrives.")
+            order["events"].append({"at": now(), "status": "processing", "note": "Order confirmed and being prepared", "actor": "system"})
         db.collection("orders").insert_one(order, session=session)
         cart["items"] = []
+        cart.pop("coupon_code", None)
+        cart.pop("use_points", None)
         save_cart(cart, session)
         return present_order(order)
     return db.transaction(commit)
 
-def present_order(order):
-    return {**{k: v for k, v in order.items() if k not in ("_id", "user_id", "idempotency_key", "payment_lock", "payment_lock_until")},
-        "id": order["_id"], "created_at": order["created_at"].isoformat()}
+HIDDEN = ("_id", "user_id", "idempotency_key", "payment_lock", "payment_lock_until", "staff_notes")
+
+
+def iso(value):
+    return value.isoformat() if hasattr(value, "isoformat") else value
+
+
+def present_order(order, staff=False):
+    from app import fulfillment
+    view = {k: v for k, v in order.items() if staff or k not in HIDDEN}
+    view.pop("_id", None)
+    for key in ("paid_at", "delivered_at", "cancelled_at", "shipped_at"):
+        if view.get(key):
+            view[key] = iso(view[key])
+    view["events"] = [{**e, "at": iso(e["at"])} for e in order.get("events", [])]
+    view["refunds"] = [{k: iso(v) for k, v in r.items()} for r in order.get("refunds", [])]
+    if view.get("shipment"):
+        view["shipment"] = {**view["shipment"], "activities": [{**a, "at": iso(a.get("at"))} for a in view["shipment"].get("activities", [])],
+            "created_at": iso(view["shipment"].get("created_at"))}
+    view["items"] = [dict(line) for line in order.get("items", [])]
+    if not staff:
+        for line in view["items"]:
+            line.pop("lots", None)
+    view.setdefault("payment_method", "online")
+    view.setdefault("discount", "0.00")
+    view.setdefault("points_discount", "0.00")
+    return {**view, "id": order["_id"], "created_at": order["created_at"].isoformat(), **fulfillment.customer_actions(order)}
 
 @db.guarded
 def orders(user):
@@ -316,9 +439,30 @@ def order(user, ident):
         raise HTTPException(404, "Order not found")
     return present_order(doc)
 
+STAFF_VIEWS = {
+    "all": {},
+    "to_ship": {"fulfillment_status": {"$in": ["processing", "packed"]}},
+    "review": {"fulfillment_status": "review_required"},
+    "in_transit": {"fulfillment_status": {"$in": ["shipped", "out_for_delivery"]}},
+    "delivered": {"fulfillment_status": "delivered"},
+    "unpaid": {"payment_status": "unpaid", "fulfillment_status": "on_hold"},
+    "cancelled": {"fulfillment_status": {"$in": ["cancelled", "returned_to_origin"]}},
+    "refunds": {"refunds.status": {"$in": ["pending", "failed"]}},
+}
+
+
 @db.guarded
-def staff_orders():
-    return [{"id": o["_id"], "number": o["number"], "created_at": o["created_at"].isoformat(),
+def staff_orders(view="all", q="", page=1):
+    query = dict(STAFF_VIEWS.get(view, {}))
+    if q:
+        pattern = {"$regex": re.escape(q), "$options": "i"}
+        query["$or"] = [{"number": pattern}, {"customer.name": pattern}, {"customer.phone": pattern}, {"shipment.tracking_number": pattern}]
+    counts = {name: db.collection("orders").count_documents(filter_) for name, filter_ in STAFF_VIEWS.items() if name != "all"}
+    docs = db.collection("orders").find(query).sort("created_at", -1).skip((page - 1) * 50).limit(50)
+    return {"items": [{"id": o["_id"], "number": o["number"], "created_at": o["created_at"].isoformat(),
         "customer_name": o["customer"]["name"], "item_count": sum(i["quantity"] for i in o["items"]),
-        "total": o["total"], "payment_status": o["payment_status"], "fulfillment_status": o["fulfillment_status"]}
-        for o in db.collection("orders").find().sort("created_at", -1).limit(100)]
+        "total": o["total"], "payment_status": o["payment_status"], "payment_method": o.get("payment_method", "online"),
+        "fulfillment_status": o["fulfillment_status"], "tracking_number": (o.get("shipment") or {}).get("tracking_number", ""),
+        "delivery_slot": (o.get("delivery_slot") or {}).get("label", ""),
+        "pending_refund": any(r.get("status") in ("pending", "failed") for r in o.get("refunds", []))} for o in docs],
+        "total": db.collection("orders").count_documents(query), "page": page, "page_size": 50, "counts": counts}

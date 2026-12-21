@@ -166,7 +166,7 @@ def dashboard():
         "unpaid_orders": db.collection("orders").count_documents({"payment_status": "unpaid"}),
         "active_carts": db.collection("carts").count_documents({"expires_at": {"$gt": datetime.now(timezone.utc)}, "items.0": {"$exists": True}}),
         "newsletter_subscribers": db.collection("newsletter_subscribers").count_documents({"status": "subscribed"}),
-        "low_stock_products": db.collection("products").count_documents({"stock": {"$gte": 1, "$lt": 10}}),
+        "low_stock_products": db.collection("products").count_documents({"stock": {"$gte": 1}, "$expr": {"$lte": ["$stock", {"$ifNull": ["$low_stock_threshold", 10]}]}}),
         "out_of_stock_products": db.collection("products").count_documents({"stock": 0})}
 
 def convert_image(data):

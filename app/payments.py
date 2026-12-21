@@ -65,11 +65,8 @@ def coverage(order, session=None):
 
 
 def available(order, session=None):
-    for line in order["items"]:
-        product = db.collection("products").find_one({"_id": line["product_id"]}, session=session)
-        if not product or not db.decode(product)["available"] or product["stock"] < line["quantity"]:
-            return False
-    return True
+    from app import lots
+    return all(lots.allocatable(line["product_id"], line["quantity"], session) for line in order["items"])
 
 
 @db.guarded
@@ -129,19 +126,22 @@ def settle(ident, payment):
             if order.get("gateway_payment_id") != payment["id"]:
                 raise HTTPException(409, "An additional payment needs store review.")
             return commerce.present_order(order)
-        if order["payment_status"] != "unpaid":
+        cancelled = order.get("fulfillment_status") == "cancelled"
+        if order["payment_status"] != "unpaid" and not (cancelled and order["payment_status"] == "cancelled"):
             raise HTTPException(409, "This payment needs store review.")
-        allocate = coverage(order, session) and available(order, session)
+        allocate = not cancelled and coverage(order, session) and available(order, session)
         if allocate:
+            from app import lots
             for line in order["items"]:
-                db.collection("products").update_one({"_id": line["product_id"], "stock": {"$gte": line["quantity"]}},
-                    {"$inc": {"stock": -line["quantity"], "version": 1}}, session=session)
-                db.event(line["product_id"], "paid_order_allocation", session)
+                line["lots"] = lots.allocate(line["product_id"], line["quantity"], session)
         order.update(payment_status="paid", status="confirmed" if allocate else "payment_review",
             fulfillment_status="processing" if allocate else "review_required", inventory_reserved=allocate,
-            gateway_payment_id=payment["id"], paid_at=commerce.now(), payment_method=payment.get("method", ""),
+            gateway_payment_id=payment["id"], paid_at=commerce.now(), payment_method="online", payment_instrument=payment.get("method", ""),
             billing_note="Payment received. Your order is being prepared." if allocate else
+                "Payment received after this order was cancelled. The store will refund it." if cancelled else
                 "Payment received, but stock or delivery changed. The store must review fulfillment or arrange a refund.")
+        order.setdefault("events", []).append({"at": commerce.now(), "status": order["fulfillment_status"], "actor": "system",
+            "note": "Payment received" if allocate else "Payment received; needs store review"})
         db.collection("orders").replace_one({"_id": ident}, order, session=session)
         return commerce.present_order(order)
     return db.transaction(commit)
@@ -178,6 +178,10 @@ def webhook(raw, signature):
     try:
         event = json.loads(raw)
         kind = event["event"]
+        if kind in ("refund.processed", "refund.failed"):
+            from app import refunds
+            refunds.gateway_update(event["payload"]["refund"]["entity"])
+            return {"received": True}
         if kind not in ("payment.captured", "payment.failed", "order.paid"):
             return {"received": True}
         payment = event["payload"]["payment"]["entity"]

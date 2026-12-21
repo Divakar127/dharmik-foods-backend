@@ -1,9 +1,11 @@
+import asyncio
+import logging
 from contextlib import AsyncExitStack, asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app import repository
-from app.routers import inventory, products, commerce, experience, enquiries, families, vendors, api_clients as api_clients_router
+from app.routers import inventory, products, commerce, experience, enquiries, families, vendors, operations, api_clients as api_clients_router
 from app import storefront_sync
 from fastapi.staticfiles import StaticFiles
 from app.experience import UPLOAD_DIR
@@ -26,7 +28,14 @@ async def lifespan(app):
         initialize_api_clients()
         from app.partner_oauth import initialize as initialize_partner_oauth
         initialize_partner_oauth()
+        from app import lots, coupons, returns, reviews, loyalty, slots, reminders
+        for module in (lots, coupons, returns, reviews, loyalty, slots, reminders):
+            module.initialize()
     async with AsyncExitStack() as stack:
+        if settings.database_backend == "mongodb":
+            from app import jobs
+            runner = asyncio.create_task(jobs.run_forever())
+            stack.callback(runner.cancel)
         if remote_mcp is not None:
             await stack.enter_async_context(remote_mcp.running())
         try:
@@ -89,6 +98,7 @@ def health():
 app.include_router(families.router, prefix="/api/v1")
 
 app.include_router(vendors.router, prefix="/api/v1")
+app.include_router(operations.router, prefix="/api/v1")
 app.include_router(api_clients_router.router, prefix="/api/v1")
 
 # Partner agents: remote MCP at /mcp (and its /.well-known metadata). Mounted last so

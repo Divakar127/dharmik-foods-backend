@@ -205,6 +205,10 @@ def write_product(body, product_id=None, version=None):
             current = collection("products").find_one({"_id": ident}, session=session)
             if current and fields["sku"] != current["sku"]:
                 raise HTTPException(409, "SKU is permanent and cannot be changed after creation")
+            if current and collection("lots").find_one({"product_id": ident}, {"_id": 1}, session=session):
+                # Lot-managed: stock and best-before come from lots, so keep the stored values.
+                if fields["stock"] != current["stock"] or fields.get("best_before") != current.get("best_before"):
+                    raise HTTPException(409, "This product's stock is managed by batch lots. Receive or adjust a lot in Inventory instead of editing stock or best-before here.")
             doc = collection("products").find_one_and_update({"_id": ident, "version": version}, {"$set": fields, "$inc": {"version": 1}}, return_document=ReturnDocument.AFTER, session=session)
             if doc is None:
                 if collection("products").find_one({"_id": ident}, {"_id": 1}, session=session) is None:
