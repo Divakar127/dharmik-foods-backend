@@ -132,6 +132,30 @@ class LocationAndOTPTests(unittest.TestCase):
         profile=self.api.patch("/api/v1/auth/me",headers=headers,json={"name":"QA Customer","phone":"+919000000009"})
         self.assertFalse(profile.json()["phone_verified"])
 
+    def test_checkout_needs_an_email_and_keeps_google_addresses(self):
+        from app import commerce
+        result=self.verify(self.start(phone="+919000000002").json()["challenge_id"],phone="+919000000002")
+        headers={"Authorization":"Bearer "+result.json()["token"]}
+        user=self.db.collection("users").find_one({"_id":result.json()["user"]["id"]})
+        self.api.patch("/api/v1/auth/me",headers=headers,json={"name":"QA Customer","phone":"+919000000002"})
+        body=type("Body",(),{"idempotency_key":"x"*24})()
+        with self.assertRaises(commerce.HTTPException) as missing:
+            commerce.create_order(self.db.collection("users").find_one({"_id":user["_id"]}),body)
+        self.assertIn("email",missing.exception.detail)
+        bad=self.api.patch("/api/v1/auth/me",headers=headers,json={"name":"QA Customer","phone":"+919000000002","email":"not-an-email"})
+        self.assertEqual(bad.status_code,422)
+        saved=self.api.patch("/api/v1/auth/me",headers=headers,json={"name":"QA Customer","phone":"+919000000002","email":" Priya@Example.com "})
+        self.assertEqual(saved.status_code,200,saved.text)
+        self.assertEqual(saved.json()["email"],"priya@example.com");self.assertFalse(saved.json()["email_verified"])
+        ident=uuid4().hex
+        self.db.collection("users").insert_one({"_id":ident,"google_sub":"google-"+ident,"name":"Google Customer",
+            "email":"google@example.com","email_verified":True,"phone":"","created_at":commerce.now()})
+        google=commerce.update_profile
+        with self.assertRaises(commerce.HTTPException):
+            google(self.db.collection("users").find_one({"_id":ident}),type("Body",(),{"name":"Google Customer","phone":"+919000000003","email":"other@example.com"})())
+        same=google(self.db.collection("users").find_one({"_id":ident}),type("Body",(),{"name":"Google Customer","phone":"+919000000003","email":"google@example.com"})())
+        self.assertEqual(same["email"],"google@example.com");self.assertTrue(same["email_verified"])
+
     def test_location_lookup_uses_warehouse_allowlist(self):
         self.db.collection("pages").update_one({"_id":"delivery"},{"$set":{"enabled":True,"areas":[{"pincode":"641005","label":"Served area","enabled":True}]}})
         components=[{"types":["country"],"shortText":"IN"},{"types":["postal_code"],"longText":"641005"}]

@@ -51,6 +51,15 @@ class CustomerName(Input):
 
 class Profile(CustomerName):
     phone: str = Field(min_length=10, max_length=24)
+    email: str = Field(default="", max_length=254)
+
+    @field_validator("email")
+    @classmethod
+    def email_format(cls, value):
+        value = value.strip()
+        if value and not re.fullmatch(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+", value):
+            raise ValueError("Enter a valid email address")
+        return value.casefold()
 
     @field_validator("phone")
     @classmethod

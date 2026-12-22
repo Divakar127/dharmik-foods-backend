@@ -162,8 +162,15 @@ def logout(token):
 
 @db.guarded
 def update_profile(user, body):
-    doc = db.collection("users").find_one_and_update({"_id": user["_id"]}, {"$set": {"name": body.name, "phone": body.phone,
-        "phone_verified": bool(user.get("phone_verified") and user.get("phone") == body.phone), "name_confirmed_at": now(), "updated_at": now()}}, return_document=ReturnDocument.AFTER)
+    changes = {"name": body.name, "phone": body.phone,
+        "phone_verified": bool(user.get("phone_verified") and user.get("phone") == body.phone), "name_confirmed_at": now(), "updated_at": now()}
+    email = getattr(body, "email", "")
+    if email and email != user.get("email", ""):
+        # A Google account's address is its verified identity; only an unverified contact address can be replaced.
+        if user.get("email_verified"):
+            raise HTTPException(422, "Your email comes from your Google sign-in and can't be changed here")
+        changes.update(email=email, email_verified=False)
+    doc = db.collection("users").find_one_and_update({"_id": user["_id"]}, {"$set": changes}, return_document=ReturnDocument.AFTER)
     return public_user(doc)
 
 @db.guarded
@@ -332,6 +339,8 @@ def create_order(user, body):
         raise HTTPException(422, "Add your name to complete your profile before checkout")
     if not user.get("phone"):
         raise HTTPException(422, "Add a phone number to your account before preparing billing")
+    if not user.get("email"):
+        raise HTTPException(422, "Add an email address so we can send your order updates")
     def commit(session):
         previous = db.collection("orders").find_one({"user_id": user["_id"], "idempotency_key": body.idempotency_key}, session=session)
         if previous:
