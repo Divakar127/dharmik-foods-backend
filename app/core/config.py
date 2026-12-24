@@ -29,6 +29,15 @@ class Settings(BaseSettings):
     # Each takes three body parameters and an optional URL button; see README "Customer retention".
     whatsapp_cart_template: str = Field(default="", pattern=r"^[a-z0-9_]*$")
     whatsapp_repeat_template: str = Field(default="", pattern=r"^[a-z0-9_]*$")
+    # Order confirmation emails (any SMTP provider). Off until SMTP_HOST, EMAIL_FROM and STOREFRONT_URL are set.
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str = ""
+    smtp_password: SecretStr = SecretStr("")
+    email_from: str = Field(default="", pattern=r"^([^@\s<>]+@[^@\s<>]+\.[^@\s<>]+)?$")
+    email_reply_to: str = Field(default="", pattern=r"^([^@\s<>]+@[^@\s<>]+\.[^@\s<>]+)?$")
+    # The storefront's public address, for links in emails.
+    storefront_url: str = ""
     google_client_secret: SecretStr = SecretStr("")
     google_redirect_uri: str = "http://localhost:3000/api/auth/google/callback"
     media_storage: Literal["local", "azure"] = "local"
@@ -69,7 +78,7 @@ class Settings(BaseSettings):
             raise ValueError("Azure public media base must be HTTPS without credentials, query parameters or SAS tokens")
         return value.rstrip("/")
 
-    @field_validator("public_api_url", "storefront_revalidate_url")
+    @field_validator("public_api_url", "storefront_revalidate_url", "storefront_url")
     @classmethod
     def plain_url(cls, value):
         from urllib.parse import urlsplit

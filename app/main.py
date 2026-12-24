@@ -28,8 +28,8 @@ async def lifespan(app):
         initialize_api_clients()
         from app.partner_oauth import initialize as initialize_partner_oauth
         initialize_partner_oauth()
-        from app import lots, coupons, returns, reviews, loyalty, slots, reminders
-        for module in (lots, coupons, returns, reviews, loyalty, slots, reminders):
+        from app import lots, coupons, returns, reviews, loyalty, slots, reminders, order_emails
+        for module in (lots, coupons, returns, reviews, loyalty, slots, reminders, order_emails):
             module.initialize()
     async with AsyncExitStack() as stack:
         if settings.database_backend == "mongodb":

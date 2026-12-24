@@ -401,6 +401,8 @@ def create_order(user, body):
             order.update(status="confirmed", payment_status="cod_pending", fulfillment_status="processing", inventory_reserved=True,
                 billing_note="Cash on delivery. Please pay the courier when your order arrives.")
             order["events"].append({"at": now(), "status": "processing", "note": "Order confirmed and being prepared", "actor": "system"})
+            from app import order_emails
+            order_emails.queue(order)
         db.collection("orders").insert_one(order, session=session)
         cart["items"] = []
         cart.pop("coupon_code", None)
@@ -409,7 +411,7 @@ def create_order(user, body):
         return present_order(order)
     return db.transaction(commit)
 
-HIDDEN = ("_id", "user_id", "idempotency_key", "payment_lock", "payment_lock_until", "staff_notes")
+HIDDEN = ("_id", "user_id", "idempotency_key", "payment_lock", "payment_lock_until", "staff_notes", "confirmation_email")
 
 
 def iso(value):

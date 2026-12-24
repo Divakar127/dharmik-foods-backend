@@ -308,6 +308,14 @@ Public catalog pagination counts product groups once. Published siblings are ret
 
 Verify with `.venv/Scripts/python.exe -m unittest tests.test_varieties tests.test_catalog -v`.
 
+## Order confirmation emails
+
+`app/order_emails.py` emails the customer when an order is confirmed: as soon as a cash-on-delivery order is placed, or when an online payment is verified. If a payment arrives but the order needs store review, the email says the payment was received rather than that the order is confirmed. Unpaid and cancelled orders get no email.
+
+Set `SMTP_HOST`, `SMTP_PORT` (587 or 465), `SMTP_USERNAME`, `SMTP_PASSWORD`, `EMAIL_FROM`, optionally `EMAIL_REPLY_TO`, and `STOREFRONT_URL` (the store's public address, for the order link), then restart the API. Use a sender address on a domain verified with the mail provider (SPF and DKIM), or messages are likely to land in spam.
+
+The email is queued on the order inside the transaction that confirms it and sent by a background job, normally within about two minutes. A mail failure never affects the order. Failed sends are retried after 2 minutes, 10 minutes, 1 hour and 6 hours, then marked `failed` in the order's `confirmation_email` field. Emails still unsent after two days are skipped. Run `python -m unittest tests.test_order_emails`; it never connects to a mail server.
+
 ## Store operations (orders, shipping, returns, promotions, reviews, lots, analytics)
 
 Staff endpoints live under `/api/v1/warehouse/` (see `app/routers/operations.py`); the warehouse pages are Orders, Returns, Reviews, Promotions & checkout, Inventory & lots and Sales analytics. Everything needs MongoDB and is covered by `tests/test_operations.py`.

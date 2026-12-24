@@ -142,6 +142,8 @@ def settle(ident, payment):
                 "Payment received, but stock or delivery changed. The store must review fulfillment or arrange a refund.")
         order.setdefault("events", []).append({"at": commerce.now(), "status": order["fulfillment_status"], "actor": "system",
             "note": "Payment received" if allocate else "Payment received; needs store review"})
+        from app import order_emails
+        order_emails.queue(order)
         db.collection("orders").replace_one({"_id": ident}, order, session=session)
         return commerce.present_order(order)
     return db.transaction(commit)
