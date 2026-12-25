@@ -14,6 +14,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from azure.core.exceptions import AzureError, ResourceNotFoundError
 from azure.storage.blob import BlobServiceClient, ContentSettings
+from app.core.actor import current_actor
 from app.core.config import settings
 from app import mongo_repository as db
 
@@ -178,7 +179,11 @@ def convert_image(data):
             with Image.open(io.BytesIO(data)) as source:
                 if source.format not in ("JPEG", "PNG", "WEBP") or source.width * source.height > 24000000:
                     raise ValueError("Unsupported image")
-                image = ImageOps.exif_transpose(source).convert("RGB")
+                image = ImageOps.exif_transpose(source)
+                if image.has_transparency_data:  # Cut-out pictures get a white background; dropping the transparency would show black.
+                    image = image.convert("RGBA")
+                    image = Image.alpha_composite(Image.new("RGBA", image.size, "white"), image)
+                image = image.convert("RGB")
                 image.thumbnail((2000, 2000))
                 out = io.BytesIO()
                 image.save(out, format="WEBP", quality=87)
@@ -208,5 +213,5 @@ def upload_image(data):
         (UPLOAD_DIR / name).write_bytes(converted)
         url = "/media/" + name
     db.collection("media").insert_one({"_id": name[:-5], "url": url, "storage": settings.media_storage,
-        "content_type": "image/webp", "bytes": len(converted), "created_at": datetime.now(timezone.utc), "actor": "warehouse"})
+        "content_type": "image/webp", "bytes": len(converted), "created_at": datetime.now(timezone.utc), "actor": current_actor.get()})
     return {"url": url, "storage": settings.media_storage, "bytes": len(converted), "width": width, "height": height}

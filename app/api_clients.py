@@ -25,12 +25,13 @@ SCOPES: dict[str, str] = {
     "products:delete": "Delete products",
     "families:write": "Create and edit product families",
     "homepage:write": "Edit homepage banners",
+    "media:write": "Upload product and banner images",
     "delivery:write": "Edit delivery PIN code coverage",
     "insights:read": "Read the sales dashboard (orders, carts, stock alerts)",
     "customers:read": "Search customers, including private contact details",
 }
 Scope = Literal["catalog:read", "products:write", "inventory:write", "pricing:write", "products:delete",
-                "families:write", "homepage:write", "delivery:write", "insights:read", "customers:read"]
+                "families:write", "homepage:write", "media:write", "delivery:write", "insights:read", "customers:read"]
 KEY_PREFIX = "dmk_"
 EMAIL = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 MAX_SIGN_IN_EMAILS = 20

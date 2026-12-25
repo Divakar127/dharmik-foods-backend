@@ -67,7 +67,7 @@ FIELDS = {
     "nutrition (protein_g, fibre_g, sugar_g, carbohydrate_g, nutrition_basis)": "Food only, per the stated basis (default per 100 g). From the label; ask if unknown and leave at 0/null.",
     "sugar_smart / glycemic_index / glycemic_source": "Only with evidence. A GI value needs a product-specific HTTPS source.",
     "stock / location / best_before": "Inventory. Ask the user for opening stock and best-before; location defaults to A-01.",
-    "image_url / gallery_images / image_credit / image_source": "HTTPS image URLs or uploaded /media/ files. Without an image, keep the product a draft.",
+    "image_url / gallery_images / image_credit / image_source": "Upload the image first (upload_image in ChatGPT, otherwise create_image_upload, or import_image_from_url for a link) and use the url it returns: it never expires. Do not use chat or file links directly, they stop working. The picture must honestly show this product and pack, and you must have the right to use it. Without an image, keep the product a draft.",
     "search_aliases": "Up to 30 alternative names shoppers type: local-language names (e.g. 'kollu' for horse gram), spellings, common terms.",
     "status": "Create as 'draft' unless the user explicitly asks to publish. Published products appear on the live store at once.",
     "sku": "Leave empty; the server assigns DF-<category code>-<number>.",

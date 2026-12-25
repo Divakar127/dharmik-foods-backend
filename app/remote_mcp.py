@@ -18,10 +18,10 @@ from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
-from pydantic import Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from app import api_clients, partner_oauth, storefront_sync
+from app import api_clients, media_upload, partner_oauth, storefront_sync
 from app.core.actor import acting_as
 from app.core.config import settings
 from app.delivery import DeliverySettings
@@ -48,8 +48,19 @@ INSTRUCTIONS = (
     "tiles that reads specific product fields). Then suggest_placement, get_family_profile for a fitting family, and "
     "check_product_draft before create_product. Decide the category, family, variety fields and descriptive copy yourself "
     "from the catalog's own vocabulary, but ask your user for facts you cannot know: price, stock, ingredients, allergens, "
-    "origin, best-before and any health claim. Never invent those. Create products as drafts unless asked to publish."
+    "origin, best-before and any health claim. Never invent those. Create products as drafts unless asked to publish. "
+    "Images: upload first, then put the returned url (it never expires) in image_url or gallery_images. In ChatGPT pass the image "
+    "to upload_image. Elsewhere call create_image_upload and send the file to its link, or have your user open the link and choose "
+    "the image. Use import_image_from_url for an image already online. Never type out image data yourself."
 )
+
+
+class ImageFile(BaseModel):
+    """A file handed over by ChatGPT (see openai/fileParams)."""
+    download_url: str = Field(min_length=9, max_length=4000)
+    file_id: str = Field(max_length=300)
+    mime_type: str = ""
+    file_name: str = ""
 
 
 def current_principal() -> api_clients.Principal:
@@ -61,7 +72,7 @@ def current_principal() -> api_clients.Principal:
                                  key_id=claims.get("key_id", ""), rate_limit_per_minute=claims.get("rate_limit_per_minute", 60))
 
 
-async def run(tool: str, scope: str | None, fn: Callable[[], Any], *, write=False, target="") -> Any:
+async def run(tool: str, scope: str | None, fn: Callable[[], Any], *, write=False, target="", publish=True) -> Any:
     """Authorize, rate-limit, execute as the client, audit and (for writes) publish."""
     principal = current_principal()
     if scope and scope not in principal.scopes:
@@ -95,7 +106,7 @@ async def run(tool: str, scope: str | None, fn: Callable[[], Any], *, write=Fals
         await run_in_threadpool(api_clients.record, principal, tool, False, target=target, error="internal error", write=write)
         raise ToolError("The service could not complete this request. Please try again shortly.") from None
     await run_in_threadpool(api_clients.record, principal, tool, True, target=target, write=write)
-    if write:
+    if write and publish:
         storefront_sync.publish()
     return jsonable_encoder(result)
 
@@ -310,6 +321,42 @@ def create_remote_server() -> MCPServer:
             return {**repository.write_product(body, product_id, product.version), "review_warnings": checked["warnings"]}
         return await run("update_product", "products:write", call, write=True, target=f"product:{product_id}")
 
+    # ---- media:write ------------------------------------------------------------------
+    # Uploading changes nothing shoppers can see, so these do not refresh the store.
+    @server.tool(annotations=WRITE, meta={"openai/fileParams": ["image"]})
+    async def upload_image(image: ImageFile) -> dict:
+        """Save an image from this chat (attached or created here) to the store's permanent image storage and get its url.
+        For ChatGPT, which passes the file itself. Other agents: use create_image_upload. JPEG, PNG or WebP up to 8 MB.
+        Then pass url to create_product or update_product. Needs media:write."""
+        return await run("upload_image", "media:write", lambda: media_upload.from_link(image.download_url), write=True, publish=False, target="image")
+
+    @server.tool(annotations=WRITE)
+    async def import_image_from_url(image_url: Annotated[str, Field(min_length=9, max_length=4000)]) -> dict:
+        """Copy an image that is already online (public https link) into the store's permanent image storage and get its new url,
+        which keeps working after the original link expires. Only use images you have the right to use. JPEG, PNG or WebP up to
+        8 MB. Needs media:write."""
+        return await run("import_image_from_url", "media:write", lambda: media_upload.from_link(image_url), write=True, publish=False, target="image")
+
+    @server.tool(annotations=WRITE)
+    async def create_image_upload() -> dict:
+        """Get a one-time link for sending one image file. Best way for Claude and any agent that made or holds an image file: run the
+        returned command, which prints the permanent url. If you cannot run commands or reach the link, ask your user to
+        open it in a browser and choose the image, then call get_uploaded_image. Needs media:write."""
+        client_id = current_principal().client_id
+        return await run("create_image_upload", "media:write", lambda: media_upload.create_link(client_id), write=True, publish=False, target="image")
+
+    @server.tool(annotations=READ)
+    async def get_uploaded_image(upload_id: Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]) -> dict:
+        """Get the permanent url of the image sent to a create_image_upload link, or see that it is still waiting. Needs media:write."""
+        client_id = current_principal().client_id
+        return await run("get_uploaded_image", "media:write", lambda: media_upload.uploaded(upload_id, client_id), target="image")
+
+    @server.tool(annotations=WRITE)
+    async def upload_image_data(image_base64: Annotated[str, Field(min_length=20, max_length=media_upload.MAX_BASE64)]) -> dict:
+        """For programs that can attach base64 image data (up to about 1.5 MB). Do not write base64 out yourself: use upload_image
+        or create_image_upload instead. Needs media:write."""
+        return await run("upload_image_data", "media:write", lambda: media_upload.from_base64(image_base64), write=True, publish=False, target="image")
+
     # ---- inventory:write --------------------------------------------------------------
     @server.tool(annotations=WRITE)
     async def update_stock(
@@ -377,8 +424,8 @@ def create_remote_server() -> MCPServer:
     @server.tool(annotations=REPLACE)
     async def update_homepage(homepage: Homepage) -> dict:
         """Replace homepage banner settings using the version from get_homepage. Send the complete slide list
-        in order, including hidden slides to keep; at least one must stay enabled. Images must be existing
-        uploaded /media URLs or HTTPS URLs. Needs homepage:write."""
+        in order, including hidden slides to keep; at least one must stay enabled. Images must be a url
+        from an image upload tool, or another lasting HTTPS URL. Needs homepage:write."""
         from app import experience
         return await run("update_homepage", "homepage:write", lambda: experience.save_homepage(homepage), write=True, target="homepage")
 

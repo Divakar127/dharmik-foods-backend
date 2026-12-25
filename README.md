@@ -145,9 +145,19 @@ claude mcp add --transport http dharmik https://dharmik-foods-api.azurewebsites.
 | `products:delete` | `delete_product` |
 | `families:write` | `create_family`, `update_family` |
 | `homepage:write` | `update_homepage` |
+| `media:write` | `upload_image`, `import_image_from_url`, `create_image_upload`, `get_uploaded_image`, `upload_image_data` |
 | `delivery:write` | `update_delivery_settings` |
 | `insights:read` | `get_dashboard` |
 | `customers:read` | `search_customers` (private contact details) |
+
+**Images from agents.** Code in `app/media_upload.py`. Every route ends in the same code as a warehouse upload: converted to WebP (up to 2000 px), saved to media storage, recorded in the `media` collection. The returned `url` has no expiry; pass it to `create_product` or `update_product`.
+
+- `upload_image`: ChatGPT passes the file itself (`openai/fileParams`), and the server downloads it.
+- `create_image_upload`: returns a one-time link (30 minutes, one image). An agent sends the file with `curl -T photo.png "<link>"`, or a person opens the link in a browser. `get_uploaded_image` then returns the permanent url. Claude.ai connectors cannot transfer files, so they use this.
+- `import_image_from_url`: copies an image from a public HTTPS link. Private and internal addresses are refused, also after redirects.
+- `upload_image_data`: base64, for programs. Models should not write base64 out themselves.
+
+A hosted server (HTTPS `PUBLIC_API_URL`) refuses these uploads until `MEDIA_STORAGE=azure` is configured, because its own disk is wiped on restart. The blob container must allow public read of blobs. Test with `python -m unittest tests.test_media_upload`.
 
 **Catalog-aware product workflow.** Agents get the catalog's structure, not only its fields. The `add_product` prompt and the server instructions walk them through these tools (code in `app/product_guide.py`):
 
