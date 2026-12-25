@@ -2,7 +2,7 @@ import re
 from typing import Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from app import commerce, whatsapp_auth, payments, fulfillment, returns, reviews, shipping, slots, loyalty, recommendations, reminders
+from app import combos, commerce, restock, whatsapp_auth, payments, fulfillment, returns, reviews, shipping, slots, loyalty, recommendations, reminders
 from app.core.config import settings
 
 router = APIRouter(tags=["Customer commerce"])
@@ -83,8 +83,27 @@ class Address(Input):
     postal_code: str = Field(pattern=r"^[1-9][0-9]{5}$")
     country: Literal["India"] = "India"
 
+class Gift(Input):
+    recipient_phone: str = Field(min_length=10, max_length=24)
+    sender_name: str = Field(min_length=2, max_length=80)
+    message: str = Field(default="", max_length=300)
+
+    @field_validator("recipient_phone")
+    @classmethod
+    def phone_format(cls, value):
+        return restock.indian_mobile(value)
+
+    @field_validator("sender_name", "message")
+    @classmethod
+    def printable(cls, value):
+        value = value.replace("\r\n", "\n")
+        if any(ord(c) < 32 and c != "\n" for c in value):
+            raise ValueError("Remove any unusual characters")
+        return value
+
 class OrderCreate(Input):
     address: Address
+    gift: Gift | None = None
     cart_version: int = Field(ge=1)
     quote_token: str = Field(pattern=r"^[a-f0-9]{64}$")
     idempotency_key: str = Field(pattern=r"^[a-zA-Z0-9_-]{20,100}$")
@@ -184,6 +203,19 @@ def cart(current=Depends(optional_user), x_cart_token: str = Header(default="", 
 @router.put("/cart/items")
 def cart_item(body: CartItem, current=Depends(optional_user), x_cart_token: str = Header(default="", max_length=128)):
     return commerce.set_cart_item(current, x_cart_token, body)
+
+@router.get("/combos")
+def combo_list():
+    return combos.public()
+
+@router.post("/cart/combos/{ident}")
+def cart_combo(body: combos.ComboAdd, ident: str = Path(pattern=r"^[a-f0-9]{32}$"), current=Depends(optional_user),
+               x_cart_token: str = Header(default="", max_length=128)):
+    return combos.add_to_cart(current, x_cart_token, ident, body)
+
+@router.post("/products/{product_id}/restock-alerts", status_code=201)
+def restock_alert(product_id: int, body: restock.RestockRequest, request: Request):
+    return restock.subscribe(product_id, body, request.client.host if request.client else "unknown")
 
 @router.post("/orders", status_code=201)
 def create_order(body: OrderCreate, current=Depends(user)):

@@ -65,9 +65,14 @@ def send_reminders():
 
 # Registered only where mail is set up. Otherwise a developer's backend on the same
 # database would keep taking the lease and hold up the live store's emails.
-from app import order_emails  # noqa: E402
+from app import order_emails, restock  # noqa: E402
 
 if order_emails.configured():
     @every(60)
     def send_order_emails():
         order_emails.send_due()
+
+if restock.configured():
+    @every(120)
+    def send_restock_alerts():
+        restock.send_due()

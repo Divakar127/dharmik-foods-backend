@@ -3,7 +3,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
-from app import analytics, coupons, commerce, fulfillment, lots, refunds, returns, reviews, shipping, store_settings, slots, loyalty, reminders
+from app import analytics, combos, coupons, commerce, fulfillment, lots, refunds, restock, returns, reviews, shipping, store_settings, slots, loyalty, reminders
 from app.core.config import settings
 from app.security import require_staff
 
@@ -91,6 +91,47 @@ def coupon_create(body: coupons.CouponCreate):
 @router.put("/coupons/{code}")
 def coupon_update(body: coupons.CouponWrite, code: str = Path(pattern=coupons.CODE)):
     return coupons.update(code, body)
+
+
+ComboId = Path(pattern=r"^[a-f0-9]{32}$")
+
+
+@router.get("/combos")
+def combo_list():
+    return combos.staff_list()
+
+
+@router.post("/combos", status_code=201)
+def combo_create(body: combos.ComboWrite):
+    return combos.create(body)
+
+
+@router.put("/combos/{ident}")
+def combo_update(body: combos.ComboUpdate, ident: str = ComboId):
+    return combos.update(ident, body)
+
+
+@router.delete("/combos/{ident}", status_code=204)
+def combo_delete(ident: str = ComboId):
+    combos.delete(ident)
+
+
+AlertId = Path(pattern=r"^[a-f0-9]{64}$")
+
+
+@router.get("/restock-alerts")
+def restock_list():
+    return restock.staff_list()
+
+
+@router.post("/restock-alerts/{ident}/contacted")
+def restock_contacted(ident: str = AlertId):
+    return restock.mark_contacted(ident)
+
+
+@router.delete("/restock-alerts/{ident}")
+def restock_remove(ident: str = AlertId):
+    return restock.remove(ident)
 
 
 @router.get("/checkout-settings")

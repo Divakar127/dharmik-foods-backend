@@ -226,7 +226,7 @@ def amount(value):
 
 def quote(cart, session=None, user=None):
     lines, issues, subtotal = [], [], Decimal("0")
-    fingerprints = []
+    fingerprints, sellable = [], {}
     for item in cart["items"]:
         doc = db.collection("products").find_one({"_id": item["product_id"]}, session=session)
         if not doc or doc["status"] != "published":
@@ -238,16 +238,22 @@ def quote(cart, session=None, user=None):
         product = db.decode(doc)
         total = Decimal(product["price"]) * item["quantity"]
         subtotal += total
+        sellable[product["id"]] = (item["quantity"], product["price"])
         lines.append({**item, "name": product["name"], "sku": product["sku"], "pack_size": product["pack_size"], "variant_label": product.get("variant_label", ""),
             "image_url": product["image_url"], "unit_price": amount(product["price"]), "line_total": amount(total),
             "stock": product["stock"], "available": product["available"] and product["stock"] >= item["quantity"]})
         if not product["available"] or product["stock"] < item["quantity"]:
             issues.append(f"{product['name']}: only {product['stock'] if product['available'] else 0} units available.")
         fingerprints.append([product["id"], item["quantity"], product["version"], product["price"], product["stock"], product["available"]])
-    discount, coupon_view = Decimal("0"), None
+    from app import combos
+    combo_discount, applied_combos = combos.savings(sellable, session)
+    fingerprints += [["combo", c["id"], c["sets"], c["discount"]] for c in applied_combos]
+    # Promo codes and points work on what is left after combo savings.
+    discount, coupon_view = combo_discount, None
     if cart.get("coupon_code"):
         from app import coupons
-        discount, coupon, problem = coupons.evaluate(cart["coupon_code"], subtotal, user, session)
+        coupon_discount, coupon, problem = coupons.evaluate(cart["coupon_code"], subtotal - combo_discount, user, session)
+        discount += coupon_discount
         coupon_view = {"code": cart["coupon_code"], "valid": not problem, "message": problem,
             "label": coupons.label(coupon) if coupon else "", "description": (coupon or {}).get("description", "")}
         fingerprints.append(["coupon", cart["coupon_code"], amount(discount)])
@@ -264,6 +270,7 @@ def quote(cart, session=None, user=None):
     total = subtotal - discount - points_discount
     return {"items": lines, "version": cart["version"], "item_count": sum(i["quantity"] for i in cart["items"]),
         "currency": "INR", "subtotal": amount(subtotal), "discount": amount(discount), "coupon": coupon_view,
+        "combo_discount": amount(combo_discount), "combos": applied_combos,
         "points": points_view, "points_discount": amount(points_discount),
         "shipping": "0.00", "total": amount(total),
         "issues": issues, "can_checkout": bool(lines) and not issues,
@@ -307,8 +314,8 @@ def set_coupon(user, token, code, version):
         if cart["version"] != version:
             raise HTTPException(409, "Your cart changed in another tab. Refresh it and try again.")
         if code:
-            subtotal = Decimal(quote(cart, session)["subtotal"])
-            _, coupon, problem = coupons.evaluate(code, subtotal, user, session)
+            current = quote(cart, session)
+            _, coupon, problem = coupons.evaluate(code, Decimal(current["subtotal"]) - Decimal(current["combo_discount"]), user, session)
             if problem:
                 raise HTTPException(422, problem)
             cart["coupon_code"] = code
@@ -359,6 +366,9 @@ def create_order(user, body):
         if summary["coupon"] and not summary["coupon"]["valid"]:
             raise HTTPException(409, f"Promo code {summary['coupon']['code']}: {summary['coupon']['message']} Remove it to continue.")
         cod = body.payment_method == "cod"
+        gift = getattr(body, "gift", None)
+        if cod and gift:
+            raise HTTPException(422, "Gifts need to be paid for online, so the person receiving it isn't asked for money.")
         if cod:
             from app import store_settings
             allowed, reason = store_settings.cod_eligibility(user, summary["total"], session)
@@ -387,6 +397,10 @@ def create_order(user, body):
             from app import loyalty
             loyalty.spend(user["_id"], ident, summary["points"]["points_used"], session)
             order["points_redeemed"] = summary["points"]["points_used"]
+        if summary["combos"]:
+            order.update(combos=summary["combos"], combo_discount=summary["combo_discount"])
+        if gift:
+            order["gift"] = gift.model_dump()
         if delivery_slot:
             order["delivery_slot"] = delivery_slot
         if reminders.recovered(cart):
@@ -436,6 +450,7 @@ def present_order(order, staff=False):
             line.pop("lots", None)
     view.setdefault("payment_method", "online")
     view.setdefault("discount", "0.00")
+    view.setdefault("combo_discount", "0.00")
     view.setdefault("points_discount", "0.00")
     return {**view, "id": order["_id"], "created_at": order["created_at"].isoformat(), **fulfillment.customer_actions(order)}
 

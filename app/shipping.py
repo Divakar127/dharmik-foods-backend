@@ -78,7 +78,8 @@ def book(order, weight_kg, length_cm, breadth_cm, height_cm):
     address, customer = order["shipping_address"], order["customer"]
     first, _, last = address["recipient"].partition(" ")
     cod = order.get("payment_method") == "cod"
-    phone = re.sub(r"\D", "", customer.get("phone", ""))[-10:]
+    # The courier calls whoever is receiving the parcel; for a gift that isn't the buyer.
+    phone = re.sub(r"\D", "", (order.get("gift") or {}).get("recipient_phone") or customer.get("phone", ""))[-10:]
     created = call("POST", "orders/create/adhoc", json={
         "order_id": order["number"], "order_date": order["created_at"].strftime("%Y-%m-%d %H:%M"),
         "pickup_location": settings.shiprocket_pickup_location,

@@ -65,8 +65,12 @@ def content(order, return_days):
 
     lines = [(line["name"], line.get("pack_size") or "", line["quantity"], money(line["line_total"])) for line in order["items"]]
     totals = [("Subtotal", money(order["subtotal"]))]
-    if Decimal(order.get("discount") or "0") > 0:
-        totals.append(("Discount", "−" + money(order["discount"])))
+    combo_saving = Decimal(order.get("combo_discount") or "0")
+    other_discount = Decimal(order.get("discount") or "0") - combo_saving
+    if combo_saving > 0:
+        totals.append(("Combo saving", "−" + money(combo_saving)))
+    if other_discount > 0:
+        totals.append(("Discount", "−" + money(other_discount)))
     if Decimal(order.get("points_discount") or "0") > 0:
         totals.append(("Reward points", "−" + money(order["points_discount"])))
     totals.append(("Delivery", money(order["shipping"]) if Decimal(order["shipping"]) > 0 else "Free"))
@@ -74,6 +78,8 @@ def content(order, return_days):
     destination = [part for part in (address.get("recipient"), address.get("line1"), address.get("line2"),
         f"{address.get('city', '')}, {address.get('state', '')} {address.get('postal_code', '')}") if part]
     notes = []
+    if order.get("gift"):
+        notes.append(f"This is a gift from {order['gift']['sender_name']}. " + ("Your message will go in the parcel." if order["gift"].get("message") else "You didn't add a message."))
     if not review:
         notes.append("You can cancel from your order page until the order is packed.")
         if return_days:

@@ -61,7 +61,7 @@ def publish():
 
 WAREHOUSE_PREFIX = "/api/v1/warehouse/"
 # Staff writes that change what shoppers see. Partner client admin and media uploads do not.
-PUBLISHED_PATHS = ("products", "families", "homepage", "delivery", "reviews", "lots", "orders", "returns")
+PUBLISHED_PATHS = ("products", "families", "homepage", "delivery", "combos", "reviews", "lots", "orders", "returns")
 
 
 def affects_storefront(method: str, path: str, status: int) -> bool:

@@ -54,7 +54,7 @@ def report(days=30):
     methods = {row["_id"] or "online": row["count"] for row in orders.aggregate([{"$match": live}, {"$group": {"_id": "$payment_method", "count": {"$sum": 1}}}])}
     coupons = [{"code": row["_id"], "orders": row["orders"], "discount": money(row["discount"])}
         for row in orders.aggregate([{"$match": {**live, "coupon.code": {"$exists": True}}}, {"$group": {"_id": "$coupon.code",
-            "orders": {"$sum": 1}, "discount": {"$sum": DEC("$discount")}}}, {"$sort": {"orders": -1}}, {"$limit": 10}])]
+            "orders": {"$sum": 1}, "discount": {"$sum": {"$subtract": [DEC("$discount"), DEC("$combo_discount")]}}}}, {"$sort": {"orders": -1}}, {"$limit": 10}])]
 
     customers = totals["customers"]
     repeat = 0

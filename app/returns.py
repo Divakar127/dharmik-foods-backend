@@ -149,6 +149,7 @@ def replacement_order(order, ret, session):
         "created_at": commerce.now(), "status": "confirmed", "payment_status": "not_required", "payment_method": "replacement",
         "fulfillment_status": "processing", "inventory_reserved": True, "currency": "INR", "customer": order["customer"],
         "shipping_address": order["shipping_address"], "items": items, "subtotal": "0.00", "discount": "0.00", "shipping": "0.00", "total": "0.00",
+        **({"gift": order["gift"]} if order.get("gift") else {}),
         "document_type": "replacement_order", "replacement_for": {"order_id": order["_id"], "order_number": order["number"], "return_number": ret["number"]},
         "billing_note": f"Free replacement for {order['number']} (return {ret['number']}).",
         "events": [{"at": commerce.now(), "status": "processing", "note": f"Replacement for return {ret['number']}", "actor": "warehouse"}]}, session=session)

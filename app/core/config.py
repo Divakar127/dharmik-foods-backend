@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     # Each takes three body parameters and an optional URL button; see README "Customer retention".
     whatsapp_cart_template: str = Field(default="", pattern=r"^[a-z0-9_]*$")
     whatsapp_repeat_template: str = Field(default="", pattern=r"^[a-z0-9_]*$")
+    # Optional approved template for "Tell me when it's back": one body parameter (the product name).
+    whatsapp_restock_template: str = Field(default="", pattern=r"^[a-z0-9_]*$")
     # Order confirmation emails (any SMTP provider). Off until SMTP_HOST, EMAIL_FROM and STOREFRONT_URL are set.
     smtp_host: str = ""
     smtp_port: int = Field(default=587, ge=1, le=65535)
