@@ -171,7 +171,7 @@ def list_products(q="", category="", collection="", in_stock=False, sort="featur
     return {"items": [decode(doc) for doc in items], "total": products.count_documents(query), "page": page, "page_size": page_size}
 
 @guarded
-def write_product(body, product_id=None, version=None):
+def write_product(body, product_id=None, version=None, guard=None):
     from app.families import validate_product
     validate_product(body)
     body = ProductWrite.model_validate(body).model_dump(mode="json")
@@ -179,6 +179,8 @@ def write_product(body, product_id=None, version=None):
     prepared = {**body, "sku_key": body["sku"].casefold(), "price_amount": Decimal128(Decimal(body["price"])), "updated_at": now}
     def commit(session):
         fields = dict(prepared)
+        if guard:
+            guard(session)
         group = fields.get("variant_group")
         if group:
             # All writers for a family touch this document to serialize validation.

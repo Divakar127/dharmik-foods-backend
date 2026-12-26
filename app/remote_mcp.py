@@ -25,6 +25,7 @@ from app import api_clients, media_upload, partner_oauth, storefront_sync
 from app.core.actor import acting_as
 from app.core.config import settings
 from app.delivery import DeliverySettings
+from app.duplicates import ExistingProductDecision
 from app.experience import Homepage
 from app.families import FamilyWrite
 from app.schemas import ProductPage, ProductUpdate, ProductWrite, Product
@@ -49,6 +50,8 @@ INSTRUCTIONS = (
     "check_product_draft before create_product. Decide the category, family, variety fields and descriptive copy yourself "
     "from the catalog's own vocabulary, but ask your user for facts you cannot know: price, stock, ingredients, allergens, "
     "origin, best-before and any health claim. Never invent those. Create products as drafts unless asked to publish. "
+    "Before adding anything, check whether the store already sells it (suggest_placement lists already_in_catalogue). If it does, "
+    "stop and ask your user whether to update the existing product, add a new pack size of it, or keep a separate product. "
     "Images: upload first, then put the returned url (it never expires) in image_url or gallery_images. In ChatGPT pass the image "
     "to upload_image. Elsewhere call create_image_upload and send the file to its link, or have your user open the link and choose "
     "the image. Use import_image_from_url for an image already online. Never type out image data yourself."
@@ -292,20 +295,26 @@ def create_remote_server() -> MCPServer:
 
     # ---- products:write ---------------------------------------------------------------
     @server.tool(annotations=WRITE)
-    async def create_product(product: ProductWrite) -> dict:
+    async def create_product(product: ProductWrite, existing_product_decision: ExistingProductDecision | None = None) -> dict:
         """Create a product. Run catalog_guide, suggest_placement and check_product_draft first. It is a draft (not visible to
         shoppers) unless status is 'published'. A SKU is assigned automatically when none is given. The same review as
-        check_product_draft runs here: it refuses errors (duplicates, wrong family category, missing lens fields when publishing)
-        and returns any warnings. Needs products:write."""
-        from app import product_guide, repository
+        check_product_draft runs here: it refuses errors (wrong family category, missing lens fields when publishing) and returns
+        warnings. If the store already has this item, even under a slightly different name, nothing is saved and the existing
+        products are listed: ask your user, then update the existing one, or call again with existing_product_decision giving
+        their answer. Leave existing_product_decision out until the user has answered. Needs products:write."""
+        from app import duplicates, product_guide, repository
 
         def call():
             body = product.model_dump(mode="json")
-            checked = product_guide.review(body)
+            checked = product_guide.review(body, decision=existing_product_decision)
             if checked["errors"]:
                 raise HTTPException(422, "Not saved. Fix: " + " | ".join(checked["errors"]))
-            return {**repository.write_product(body), "review_warnings": checked["warnings"]}
-        return await run("create_product", "products:write", call, write=True, target=f"new:{product.name}")
+            if existing_product_decision and existing_product_decision.decision == "separate_product" and duplicates.find(body):
+                body["status"] = "draft"
+            saved = repository.write_product(body, guard=duplicates.guard(body, existing_product_decision))
+            return {**saved, "review_warnings": checked["warnings"]}
+        chosen = f" [{existing_product_decision.decision} beside {existing_product_decision.existing_product_ids}: {existing_product_decision.user_answer}]" if existing_product_decision else ""
+        return await run("create_product", "products:write", call, write=True, target=f"new:{product.name[:60]}{chosen}")
 
     @server.tool(annotations=REPLACE)
     async def update_product(product_id: PositiveInt, product: ProductUpdate) -> dict:
@@ -459,8 +468,8 @@ def create_remote_server() -> MCPServer:
         return (
             f"Add this product to the Dharmik Foods catalog: {product}\n\n"
             "1. Call catalog_guide to learn the departments, categories, collections, families and lenses.\n"
-            "2. Call suggest_placement with the product's name and details. If a possible duplicate is the same item and pack, "
-            "stop and offer to update its stock or price instead.\n"
+            "2. Call suggest_placement with the product's name and details. If already_in_catalogue lists anything, stop and ask the "
+            "user: update that product, add a new pack size of it, or keep a separate product?\n"
             "3. Decide the category and collection. If a family sells varieties of this product, call get_family_profile and set "
             "family_slug, variety_name, brand and the fields the family's lens needs, reusing its vocabulary and scales.\n"
             "4. Write the name, description, taste notes, best for and search aliases yourself from what you know. Ask the user for "

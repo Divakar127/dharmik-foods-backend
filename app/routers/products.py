@@ -73,6 +73,12 @@ def warehouse_product(product_id: int):
 def create(body: ProductWrite):
     return repository.write_product(body.model_dump(mode="json"))
 
+@staff.post("/product-matches")
+def product_matches(body: ProductWrite):
+    """Products already in the catalogue that this new one may duplicate. Sizes already joined to it are left out."""
+    from app import duplicates
+    return {"items": [m for m in duplicates.find(body.model_dump(mode="json")) if not m["linked"]]}
+
 @staff.put("/products/{product_id}", response_model=Product)
 def update(product_id: int, body: ProductUpdate):
     return repository.write_product(body.model_dump(mode="json", exclude={"version"}), product_id, body.version)

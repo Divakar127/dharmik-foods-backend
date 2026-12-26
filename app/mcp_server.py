@@ -123,8 +123,14 @@ def create_server(config: MCPSettings | None = None, *, transport=None):
 
         if config.mcp_enable_writes:
             @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False))
-            async def create_product(product: ProductWrite) -> dict:
-                """Create a product; defaults to draft. Confirm intended content before calling."""
+            async def create_product(product: ProductWrite, user_confirmed_not_duplicate: bool = False) -> dict:
+                """Create a product; defaults to draft. Confirm intended content before calling. If the store already has this
+                item, nothing is saved and it is listed: ask the user, and set user_confirmed_not_duplicate only on their yes."""
+                if not user_confirmed_not_duplicate:
+                    found = await api.request("POST", "/api/v1/warehouse/product-matches", staff=True, body=product.model_dump(mode="json"))
+                    if found["items"]:
+                        raise ToolError("Not saved. Already in the catalogue: " + "; ".join(
+                            f"#{m['product_id']} {m['name']}, {m['pack_size']}, INR {m['price']}" for m in found["items"][:8]) + ". Ask the user before continuing.")
                 return await api.request("POST", "/api/v1/warehouse/products", staff=True,
                                          body=product.model_dump(mode="json"))
 

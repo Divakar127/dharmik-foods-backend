@@ -13,6 +13,7 @@ from collections import Counter
 from fastapi import HTTPException
 from pydantic import ValidationError
 
+from app import duplicates
 from app import families as family_store
 from app import mongo_repository as db
 from app.schemas import ProductWrite
@@ -105,7 +106,7 @@ def guide(include_drafts=True):
         ],
         "workflow": [
             "1. catalog_guide (this) once per session.",
-            "2. suggest_placement with the new product's name and what you know; review the candidate categories, families and possible duplicates.",
+            "2. suggest_placement with the new product's name and what you know; if already_in_catalogue lists anything, ask your user what to do before going on; then review the candidate categories and families.",
             "3. If a family fits, get_family_profile for it and match its vocabulary and scales.",
             "4. Ask the user for facts you must not invent (see must_ask_user); draft the descriptive fields yourself.",
             "5. check_product_draft; fix errors, resolve warnings, ask the listed questions.",
@@ -238,11 +239,7 @@ def suggest_placement(name, details=""):
             if overlap:
                 category_score[c["name"]] += 3.0 * overlap
     top = sorted(hits.values(), key=lambda e: -e["score"])
-    name_key = " ".join(_words(name))
-    duplicates = [{"product_id": e["product"]["id"], "name": e["product"]["name"], "pack_size": e["product"]["pack_size"],
-                   "brand": e["product"].get("brand", ""), "family_slug": e["product"].get("family_slug", ""), "status": e["product"]["status"]}
-                  for e in top if name_key and (" ".join(_words(e["product"]["name"])) == name_key or
-                                                set(_words(name)) <= set(_words(e["product"]["name"] + " " + e["product"].get("variety_name", ""))))][:5]
+    existing = duplicates.find({"name": name})[:12]
     def strength(score):
         return "strong" if score >= 6 else "moderate" if score >= 3 else "weak"
     strongest = max(category_score.values(), default=0)
@@ -256,16 +253,16 @@ def suggest_placement(name, details=""):
         "similar_products": [{"product_id": e["product"]["id"], "name": e["product"]["name"], "category": canonical_category(e["product"]["category"]),
                               "family_slug": e["product"].get("family_slug", ""), "variety_name": e["product"].get("variety_name", ""),
                               "brand": e["product"].get("brand", ""), "pack_size": e["product"]["pack_size"]} for e in top[:8]],
-        "possible_duplicates": duplicates,
+        "already_in_catalogue": existing,
         "how_to_decide": ("These are signals from the live catalog, not a decision. If match is 'none' or 'weak', nothing similar "
                           "is sold yet: choose the category from catalog_guide by what the product is (e.g. a comb is Personal care). Pick the category that a shopper would browse for this item. "
                           "Use a family only if the product is a variety of what that family sells (check get_family_profile). "
-                          "If a possible duplicate is the same item in the same pack, update its stock or price instead of creating a new product. "
+                          "If already_in_catalogue is not empty, stop and show it to your user: ask whether to update that product, add a new pack size of it, or keep a separate product. Never decide this for them. "
                           "If nothing fits, leave family_slug empty; suggest a new family to the user only when 2+ varieties are expected."),
     }
 
 
-def review(product: dict, product_id: int | None = None):
+def review(product: dict, product_id: int | None = None, decision=None):
     """Check a product draft. Returns ready, errors (block saving), warnings, questions to ask the user, and the lens fields used."""
     errors, warnings, questions = [], [], []
     try:
@@ -300,10 +297,6 @@ def review(product: dict, product_id: int | None = None):
         siblings = list(db.collection("products").find({"family_slug": p["family_slug"]}, {
             "variety_name": 1, "brand": 1, "pack_size": 1, "variety_group": 1, "swatch": 1, "flavour_level": 1, "effort_level": 1, "preparation": 1}))
         same_variety = [s for s in siblings if (s.get("variety_name") or "").casefold() == p["variety_name"].casefold() and s["_id"] != product_id]
-        for s in same_variety:
-            if (s.get("brand") or "").casefold() == p["brand"].casefold() and (s.get("pack_size") or "").casefold() == p["pack_size"].casefold():
-                errors.append(f"Duplicate: product {s['_id']} is already {p['variety_name']} / {p['brand'] or 'no brand'} / {p['pack_size']}. "
-                              "Update its stock or price instead.")
         if same_variety:
             ref = same_variety[0]
             for f in ("variety_group", "swatch", "flavour_level", "effort_level", "preparation"):
@@ -313,13 +306,17 @@ def review(product: dict, product_id: int | None = None):
             known = {s.get(f) for s in siblings if s.get(f)}
             if p.get(f) and known and p[f] not in known and p[f].casefold() not in {k.casefold() for k in known}:
                 warnings.append(f"{f} '{p[f]}' is new to this family (existing: {', '.join(sorted(known))}). Reuse one if it means the same.")
+    items = duplicates.catalogue()
+    if product_id:
+        problem, notes = duplicates.check_edit(p, product_id, items), []
     else:
-        query = {"name": {"$regex": f"^{re.escape(p['name'])}$", "$options": "i"}, "pack_size": {"$regex": f"^{re.escape(p['pack_size'])}$", "$options": "i"}}
-        if product_id:
-            query["_id"] = {"$ne": product_id}
-        twin = db.collection("products").find_one(query, {"_id": 1})
-        if twin:
-            errors.append(f"Duplicate: product {twin['_id']} already has this name and pack size. Update it instead.")
+        problem, notes = duplicates.check(p, items, decision)
+        close = duplicates.related(p, duplicates.find(p, items=items), items)
+        if close:
+            notes = [*notes, "Similar products exist; make sure this is not one of them: " + "; ".join(f"#{c['id']} {c['name']}, {c['pack_size']}" for c in close[:5]) + "."]
+    if problem:
+        errors.append(problem)
+    warnings.extend(notes)
     if department == "Food" and p["collection"] == "Diabetes-Friendly Picks" and not (p["sugar_smart"] and p["glycemic_source"]):
         warnings.append("Diabetes-Friendly Picks should have sugar_smart=true with a glycemic_index and an HTTPS glycemic_source.")
     if department == "Food" and not any((p["protein_g"], p["fibre_g"], p["sugar_g"], p["carbohydrate_g"])):

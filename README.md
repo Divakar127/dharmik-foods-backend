@@ -150,6 +150,14 @@ claude mcp add --transport http dharmik https://dharmik-foods-api.azurewebsites.
 | `insights:read` | `get_dashboard` |
 | `customers:read` | `search_customers` (private contact details) |
 
+**Existing products.** Code in `app/duplicates.py`. Names are compared by the words that tell items apart, so "Cold Pressed Coconut Oil", "Coconut Oil" and "til oil" / "Gingelly (Sesame) Oil" match; "Virgin Coconut Oil" and other brands do not. When a new product matches, `create_product` saves nothing, lists the existing products and tells the agent to ask its user. The agent then updates the existing product, or repeats the call with `existing_product_decision`:
+
+- `new_pack` must use the same name, brand, family and variety, so it joins the existing product as another size.
+- `separate_product` is always saved as a draft, and only the warehouse can publish it beside a product of the same size.
+- The same product, brand and size is always refused.
+
+The user's answer is kept in the partner's activity log. The check runs again inside the save transaction, so simultaneous saves cannot both succeed. The warehouse editor shows the same matches through `POST /warehouse/product-matches` and lets staff decide. Test with `python -m unittest tests.test_duplicates`.
+
 **Images from agents.** Code in `app/media_upload.py`. Every route ends in the same code as a warehouse upload: converted to WebP (up to 2000 px), saved to media storage, recorded in the `media` collection. The returned `url` has no expiry; pass it to `create_product` or `update_product`.
 
 - `upload_image`: ChatGPT passes the file itself (`openai/fileParams`), and the server downloads it.
@@ -172,7 +180,7 @@ A hosted server (HTTPS `PUBLIC_API_URL`) refuses these uploads until `MEDIA_STOR
   - its grid fields and the fields a new variety must set;
   - the vocabulary already in use, so new varieties reuse it;
   - every existing variety and pack.
-- `suggest_placement` ranks categories and families from words shared with live products, lists similar products and flags possible duplicates. It reports evidence strength (`strong` / `moderate` / `weak` / `none`); the agent decides.
+- `suggest_placement` ranks categories and families from words shared with live products, lists similar products and shows what is already in the catalogue. It reports evidence strength (`strong` / `moderate` / `weak` / `none`); the agent decides.
 - `check_product_draft` is a dry run that returns:
   - errors and warnings, including fields the family's lens needs (required when publishing), a category that differs from the family's, duplicates, and terms new to the family;
   - questions for the user;
