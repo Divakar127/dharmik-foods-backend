@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 from contextlib import AsyncExitStack, asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -96,7 +97,7 @@ app.mount("/media", StaticFiles(directory=UPLOAD_DIR), name="media")
 
 @app.get("/health", tags=["Health"])
 def health():
-    return repository.health()
+    return {**repository.health(), "release": os.getenv("APP_RELEASE", "local")}
 
 app.include_router(families.router, prefix="/api/v1")
 

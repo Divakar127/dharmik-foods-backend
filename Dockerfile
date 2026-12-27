@@ -14,6 +14,9 @@ COPY --from=dependencies /opt/venv /opt/venv
 COPY --chown=app:app app ./app
 USER app
 EXPOSE 8000
+# The deployed version, reported by the health address.
+ARG RELEASE=local
+ENV APP_RELEASE=$RELEASE
 HEALTHCHECK --interval=30s --timeout=15s --start-period=60s --retries=3 \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=12)"
 CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

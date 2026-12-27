@@ -1,5 +1,10 @@
 name: Backend checks
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -11,5 +16,58 @@ jobs:
           cache: pip
       - run: python -m pip install -r requirements-dev.txt
       - run: python -m compileall -q app
-      - run: python -m unittest discover -s tests -p test_catalog.py
-      - run: python -m unittest discover -s tests -p test_vendors.py
+      # Suites that need no database. The others run by hand against a test database.
+      - name: Tests
+        run: |
+          for name in catalog vendors families image_paths mcp mcp_pantry media_upload taxonomy variety_search duplicates; do
+            echo "== $name"; python -m unittest discover -s tests -p "test_$name.py" || exit 1
+          done
+
+  # Runs only for main, after the checks above pass. GitHub signs in to Azure with a short-lived
+  # token for this repository's main branch, so no Azure password or key is stored anywhere.
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: deploy-live
+      cancel-in-progress: false
+    env:
+      IMAGE: dharmikfoodsacr.azurecr.io/dharmik/backend
+      SITE: /subscriptions/a45f49a8-cb26-4830-b61c-62be65924f99/resourceGroups/dharmik-foods-prod/providers/Microsoft.Web/sites/dharmik-foods-api/config/web?api-version=2023-12-01
+      HEALTH: https://dharmik-foods-api.azurewebsites.net/health
+    steps:
+      - uses: actions/checkout@v4
+      - name: Name this release
+        run: echo "RELEASE=release-$(date -u +%Y%m%d)-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+      - uses: azure/login@v2
+        with:
+          client-id: 66b4203e-83cc-404a-b93c-adf33056575f
+          tenant-id: dcc3bf6b-a307-4183-9fd2-e4899b0478c8
+          subscription-id: a45f49a8-cb26-4830-b61c-62be65924f99
+      - name: Build and store the image
+        run: |
+          az acr login --name dharmikfoodsacr
+          docker build --build-arg RELEASE="$RELEASE" --tag "$IMAGE:$RELEASE" .
+          docker push "$IMAGE:$RELEASE"
+      - name: Switch the live site, and go back if the new release does not start
+        run: |
+          use() { az rest --method patch --url "https://management.azure.com$SITE" --body "{\"properties\":{\"linuxFxVersion\":\"$1\"}}" --output none; }
+          live() {
+            for attempt in $(seq 1 60); do
+              curl --silent --max-time 15 "$HEALTH" | grep --quiet "\"release\":\"$1\"" && return 0
+              sleep 10
+            done
+            return 1
+          }
+          previous=$(az rest --method get --url "https://management.azure.com$SITE" --query properties.linuxFxVersion --output tsv)
+          echo "Live now: $previous"
+          use "DOCKER|$IMAGE:$RELEASE"
+          if live "$RELEASE"; then echo "$RELEASE is live."; exit 0; fi
+          echo "::error::$RELEASE did not start within 10 minutes. Going back to $previous."
+          use "$previous"
+          exit 1
