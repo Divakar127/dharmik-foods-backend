@@ -75,6 +75,19 @@ class ExperienceTests(unittest.TestCase):
         invalid=response.json();invalid["interval_seconds"]=1
         self.assertEqual(self.call("warehouse/homepage","PUT",invalid,True).status_code,422)
 
+    def test_store_theme_switches_live_and_back(self):
+        self.assertEqual(self.call("pages/theme").json(),{"theme":"default"})
+        self.assertEqual(self.call("warehouse/theme").status_code,401)
+        self.assertEqual(self.call("warehouse/theme","PUT",{"theme":"pongal"}).status_code,401)
+        response=self.call("warehouse/theme","PUT",{"theme":"pongal"},True)
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertTrue(response.json()["updated_at"])
+        self.assertEqual(self.call("pages/theme").json(),{"theme":"pongal"})
+        self.assertEqual(self.call("warehouse/theme","PUT",{"theme":"halloween"},True).status_code,422)
+        self.assertEqual(self.call("pages/theme").json(),{"theme":"pongal"})
+        self.call("warehouse/theme","PUT",{"theme":"default"},True)
+        self.assertEqual(self.call("warehouse/theme",staff=True).json()["theme"],"default")
+
     def test_newsletter_consent_deduplication_and_unsubscribe(self):
         email=uuid4().hex+"@example.com"
         self.assertEqual(self.call("newsletter/subscribe","POST",{"email":email,"consent":False}).status_code,422)

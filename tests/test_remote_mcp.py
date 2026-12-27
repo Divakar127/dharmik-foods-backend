@@ -214,6 +214,7 @@ class StorefrontSyncTests(unittest.TestCase):
         from app.storefront_sync import affects_storefront
         self.assertTrue(affects_storefront("PUT", "/api/v1/warehouse/products/4", 200))
         self.assertTrue(affects_storefront("PUT", "/api/v1/warehouse/homepage", 200))
+        self.assertTrue(affects_storefront("PUT", "/api/v1/warehouse/theme", 200))
         self.assertFalse(affects_storefront("GET", "/api/v1/warehouse/products", 200))
         self.assertFalse(affects_storefront("PUT", "/api/v1/warehouse/products/4", 409))
         self.assertFalse(affects_storefront("POST", "/api/v1/warehouse/api-clients", 201))

@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, Path, Query, UploadFile, HTTPException, 
 from pydantic import Field
 from datetime import timedelta
 from pymongo import ReturnDocument
-from app import experience, repository, delivery, locations, commerce, mongo_repository as db
+from app import experience, repository, delivery, locations, commerce, store_theme, mongo_repository as db
 from app.core.config import settings
 from app.security import require_staff
 
@@ -54,6 +54,10 @@ def current_location(body: Coordinates):
 def homepage():
     return experience.homepage()
 
+@router.get("/pages/theme")
+def theme():
+    return store_theme.read()
+
 @router.get("/search/suggestions")
 def suggestions(q: str = Query(default="", max_length=120)):
     if len(q.strip()) < 2:
@@ -91,6 +95,14 @@ def staff_homepage():
 @staff.put("/homepage")
 def save_homepage(body: experience.Homepage):
     return experience.save_homepage(body)
+
+@staff.get("/theme")
+def staff_theme():
+    return store_theme.read(staff=True)
+
+@staff.put("/theme")
+def save_theme(body: store_theme.ThemeChoice):
+    return store_theme.save(body)
 
 @staff.get("/dashboard")
 def dashboard():
