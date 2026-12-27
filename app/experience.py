@@ -17,6 +17,7 @@ from azure.storage.blob import BlobServiceClient, ContentSettings
 from app.core.actor import current_actor
 from app.core.config import settings
 from app import mongo_repository as db
+from app.taxonomy import FIBRE_SHELF, FIBRE_SHELF_WAS
 
 UPLOAD_DIR = Path(__file__).resolve().parents[1] / "storage" / "uploads"
 MAX_UPLOAD = 8 * 1024 * 1024
@@ -68,7 +69,7 @@ def default_homepage():
     content = [
         ("everyday", "Real ingredients. Better everyday food choices.", "Stock your kitchen with familiar staples and thoughtful choices for every day.", "/campaigns/promo-v3/everyday.webp", "Everyday pantry essentials with grains, coconut, honey, oil and almonds with Dharmik Foods logo", "/#catalog"),
         ("millets", "Small grains. A bigger place at your table.", "Rediscover ragi, little millet and everyday wholegrain favourites.", "/campaigns/promo-v3/millets.webp", "Grains for everyday meals: ragi, little millet and oats with Dharmik Foods logo", "/?category=Grains%20%26%20millets#catalog"),
-        ("nuts", "Small additions. Thoughtful everyday choices.", "Meet Diabetes-Friendly Picks: browse ingredients and nutrition with care.", "/campaigns/promo-v3/nuts.webp", "Nuts and seeds in ceramic bowls with Dharmik Foods logo", "/sugar-smart"),
+        ("nuts", "Small additions. Thoughtful everyday choices.", "High in fibre, low in sugar: compare nuts and seeds side by side.", "/campaigns/promo-v3/nuts.webp", "Nuts and seeds in ceramic bowls with Dharmik Foods logo", "/sugar-smart"),
         ("tea", "Make a little time for your daily ritual.", "Ginger, tulsi and pantry infusions for a moment worth slowing down for.", "/campaigns/promo-v3/tea.webp", "Tulsi and ginger infusion with Dharmik Foods logo", "/?category=Drinks%20%26%20infusions#catalog"),
         ("pottery", "From earth. For your everyday kitchen.", "Explore clay cookware and bring the craft of traditional cooking home.", "/campaigns/promo-v3/pottery.webp", "Clay cookware and natural grains with Dharmik Foods logo", "/?category=Pottery#catalog"),
         ("tradition", "Good food carries a story.", "Our purpose is to make traditional ingredients feel at home in a modern kitchen.", "/campaigns/promo-v3/tradition.webp", "A traditional South Indian table with Dharmik Foods logo", "/about"),
@@ -80,9 +81,9 @@ def initialize():
     db.collection("newsletter_subscribers").create_index("unsubscribe_hash", unique=True)
     db.collection("pages").update_one({"_id": "homepage"}, {"$setOnInsert": default_homepage()}, upsert=True)
     db.collection("media").create_index("url", sparse=True)
-    db.collection("products").update_many({"collection": "Sugar Smart Pantry"}, {"$set": {"collection": "Diabetes-Friendly Picks"}, "$inc": {"version": 1}})
-    db.collection("collections").update_one({"_id": "Sugar Smart Pantry"}, {"$set": {"active": False}})
-    db.collection("collections").update_one({"_id": "Diabetes-Friendly Picks"}, {"$setOnInsert": {"name": "Diabetes-Friendly Picks", "active": True, "sort_order": 4}}, upsert=True)
+    db.collection("products").update_many({"collection": {"$in": FIBRE_SHELF_WAS}}, {"$set": {"collection": FIBRE_SHELF}, "$inc": {"version": 1}})
+    db.collection("collections").update_many({"_id": {"$in": FIBRE_SHELF_WAS}}, {"$set": {"active": False}})
+    db.collection("collections").update_one({"_id": FIBRE_SHELF}, {"$setOnInsert": {"name": FIBRE_SHELF, "active": True, "sort_order": 4}}, upsert=True)
 
 @db.guarded
 def homepage(staff=False):

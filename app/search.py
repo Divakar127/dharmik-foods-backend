@@ -7,7 +7,7 @@ to Atlas Search or Elasticsearch when the catalog exceeds 5,000 products.
 import re
 import unicodedata
 from difflib import SequenceMatcher
-from app.taxonomy import canonical_category, department_for
+from app.taxonomy import FIBRE_SHELF, canonical_category, department_for, fits_fibre_shelf
 
 GROUPS = [
     ("horse gram", "horsegram", "hoursegram", "kollu", "kulthi", "கொள்ளு"),
@@ -24,6 +24,7 @@ GROUPS = [
     ("pottery", "clay", "manpaanai", "manpanai", "mannpaanai", "மண்பானை", "மண் பானை", "earthen", "vessel"),
     ("grains", "millets", "siruthaniyam", "சிறுதானியம்"),
 ]
+FIBRE_TERMS = {"high fibre", "high fiber", "high in fibre", "high in fibre, low in sugar", "நார்ச்சத்து"}
 SUGAR_TERMS = {"diabetic", "diabetes", "diabetes friendly", "diabetic friendly", "sugar smart", "low sugar", "சர்க்கரை", "sakkarai"}
 
 def normalize(value):
@@ -67,8 +68,8 @@ def rank(query, products):
         secondary = [normalize(str(product.get(k, ""))) for k in ("category", "brand", "preparation", "pack_size")]
         secondary += [normalize(canonical_category(product.get("category", ""))), normalize(department_for(product.get("category", "")))]
         tertiary = [normalize(str(product.get(k, ""))) for k in ("ingredients", "taste_notes", "best_for")]
-        if product.get("sugar_smart") or product.get("collection") == "Diabetes-Friendly Picks":
-            secondary += list(SUGAR_TERMS)
+        if product.get("sugar_smart") or product.get("collection") == FIBRE_SHELF:
+            secondary += [*SUGAR_TERMS, *(FIBRE_TERMS if fits_fibre_shelf(product) else ())]
         if normalize(query) in {"low gi", "low glycemic", "low glycaemic"}:
             gi = product.get("glycemic_index")
             if gi is not None and gi <= 55 and product.get("glycemic_source", "").startswith("https://"):

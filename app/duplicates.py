@@ -134,9 +134,9 @@ def check(product, items, decision=None):
     certain = [m for m in matches if m["certain"]]
     if certain:
         return (f"Duplicate: this product and pack already exist: {'; '.join(line(m) for m in certain[:3])}. Update it instead "
-                "(update_stock, update_price or update_product) after confirming with your user."), []
+                "(edit_products) after confirming with your user."), []
     if decision is None:
-        return (f"Already in the catalogue: {listed}. {ASK}For (1) use update_stock, update_price or update_product. For (2) or (3) call create_product again with "
+        return (f"Already in the catalogue: {listed}. {ASK}For (1) use edit_products. For (2) or (3) call create_product again with "
                 "existing_product_decision (decision, every existing_product_ids shown here, and the user's own answer)."), []
     unseen = [m for m in matches if m["product_id"] not in decision.existing_product_ids]
     if unseen:

@@ -55,7 +55,10 @@ class MongoTaxonomyTests(unittest.TestCase):
         self.assertEqual(self.api.get("/api/v1/products", params={"department":"Food","category":"Kitchen vessels"}).json()["total"], 0)
 
     def test_legacy_grain_links_and_dietary_boundary(self):
-        grain = self.create("Grains & millets", sugar_smart=True)
+        grain = self.create("Grains & millets", sugar_smart=True, fibre_g="10", sugar_g="1")
+        low_fibre = self.create("Fruits", sugar_smart=True, fibre_g="2", sugar_g="1")
+        sweet = self.create("Fruits", "Diabetes-Friendly Picks", fibre_g="8", sugar_g="20")
+        self.assertEqual(sweet["collection"], "High in fibre, low in sugar")
         self.assertEqual(grain["category"], "Groceries")
         self.assertTrue(grain["sku"].startswith("DF-GRM-"))
         old = self.api.get("/api/v1/products", params={"category":"Grains & millets"}).json()
@@ -64,9 +67,12 @@ class MongoTaxonomyTests(unittest.TestCase):
         nonfood = self.create("Pet care", "General essentials")
         # A malformed historical record must still never leak into a dietary page.
         self.db.collection("products").update_one({"_id":nonfood["id"]},{"$set":{"sugar_smart":True}})
-        result = self.api.get("/api/v1/products", params={"collection":"Diabetes-Friendly Picks"}).json()
-        self.assertIn(grain["id"], [p["id"] for p in result["items"]])
-        self.assertNotIn(nonfood["id"], [p["id"] for p in result["items"]])
+        # The earlier name still works, and shoppers only see foods whose figures match the claim.
+        for name in ("High in fibre, low in sugar", "Diabetes-Friendly Picks"):
+            result = self.api.get("/api/v1/products", params={"collection":name}).json()
+            self.assertEqual([p["id"] for p in result["items"]], [grain["id"]])
+        staff = self.api.get("/api/v1/warehouse/products", params={"collection":"High in fibre, low in sugar"}, headers=self.staff).json()
+        self.assertLessEqual({grain["id"], low_fibre["id"], sweet["id"]}, {p["id"] for p in staff["items"]})
 
     def test_shopping_aisles_intersect_filters_and_paginate_in_mongo(self):
         grain = self.create("Grains & millets")

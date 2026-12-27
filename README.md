@@ -103,7 +103,7 @@ Both saves require the current version. A stale save returns HTTP 409 without ov
 
 Every operation calls the existing API, retaining publication rules, staff authentication, validation, transactions, audit records and version conflicts. Credentials are never model arguments. Public requests do not receive the warehouse key. Redirects are rejected. Tool errors expose HTTP status codes without backend response bodies. Update is a full replacement of editable fields; first fetch the staff product and preserve fields that should remain. Update and delete require the current version; on HTTP 409, fetch again and review the concurrent edits before retrying. Create defaults to draft.
 
-Only enable staff mode for trusted local MCP clients. Staff mode exposes private customer contact details through the pantry customer tool. A host with write tools can modify production data using the configured staff identity. Tool annotations and confirmation wording are guidance to hosts, not an authorization control. This adapter does not expose order operations, payments or per-user OAuth. For partner access over the internet, use the remote endpoint below.
+Only enable staff mode for trusted local MCP clients. Staff mode exposes private customer contact details through the pantry customer tool. A host with write tools can modify production data using the configured staff identity. Tool annotations and confirmation wording are guidance to hosts, not an authorization control. This adapter covers only the catalog and pantry. Orders, refunds, promotions, customer care, suppliers and settings are in the remote endpoint below, which also runs locally at `http://127.0.0.1:8000/mcp`; prefer it.
 
 ```powershell
 .venv/Scripts/python.exe -m unittest discover -s tests -p test_mcp.py
@@ -138,17 +138,35 @@ claude mcp add --transport http dharmik https://dharmik-foods-api.azurewebsites.
 | Scope | Tools |
 | --- | --- |
 | any valid key | `whoami`, `search_products`, `get_product`, `catalog_options`, `check_delivery` (shopper view) |
-| `catalog:read` | `catalog_guide`, `get_family_profile`, `suggest_placement`, `check_product_draft`, `list_catalog_products`, `get_catalog_product`, `list_inventory`, `list_product_changes`, `list_families`, `get_family`, `get_homepage`, `get_delivery_settings` |
-| `products:write` | `create_product`, `update_product` |
-| `inventory:write` | `update_stock` |
-| `pricing:write` | `update_price` |
+| `catalog:read` | `catalog_guide`, `get_family_profile`, `suggest_placement`, `check_product_draft`, `list_catalog_products`, `get_catalog_product`, `list_inventory`, `list_product_changes`, `list_families`, `get_family`, `get_homepage`, `get_delivery_settings`, `find_catalog_gaps`, `get_stock_alerts`, `list_batches` |
+| `products:write` | `edit_products` (any field), `create_product`, `update_product` |
+| `inventory:write` | `edit_products` (stock fields), `update_stock`, `receive_batch`, `adjust_batch`, `write_off_expired_batches` |
+| `pricing:write` | `edit_products` (price fields), `update_price` |
 | `products:delete` | `delete_product` |
 | `families:write` | `create_family`, `update_family` |
 | `homepage:write` | `update_homepage` |
 | `media:write` | `upload_image`, `import_image_from_url`, `create_image_upload`, `get_uploaded_image`, `upload_image_data` |
-| `delivery:write` | `update_delivery_settings` |
-| `insights:read` | `get_dashboard` |
-| `customers:read` | `search_customers` (private contact details) |
+| `delivery:write` | `edit_delivery_areas`, `update_delivery_settings` |
+| `insights:read` | `get_work_queue`, `get_sales_report`, `get_dashboard` |
+| `customers:read` | `search_customers`, `get_customer` (private contact details) |
+| `orders:read` | `list_orders`, `get_order`, `list_returns`, `trace_batch` (private contact details) |
+| `orders:write` | `update_order_status`, `ship_order`, `refresh_order_tracking`, `process_return` (a refund also needs `refunds:write`) |
+| `refunds:write` | `cancel_order`, `refund_order`, `retry_refund` |
+| `promotions:manage` | `list_promotions`, `create_coupon`, `edit_coupon`, `create_combo`, `edit_combo`, `delete_combo` |
+| `support:manage` | `list_reviews`, `moderate_review`, `list_enquiries`, `get_enquiry`, `update_enquiry`, `list_restock_requests`, `close_restock_request` |
+| `settings:manage` | `get_store_settings`, `update_store_settings` |
+| `vendors:manage` | `list_vendors`, `get_vendor`, `create_vendor`, `update_vendor`, `add_vendor_note` |
+
+**Running the store.** Code in `app/mcp_operations.py`; every tool calls the same service function as the warehouse screen.
+
+- `tools/list` returns only the tools the connection may use. `whoami` lists what else could be granted. The scope is still checked on every call.
+- `edit_products` changes only the fields sent, for up to 25 products per call. Each edit is saved separately and reports its own result. Problems a product already had are reported but don't block an unrelated edit.
+- `list_catalog_products` returns a short summary unless `detail="full"`.
+- Shipping, cancelling, refunding, returns, write-offs, deleting a combo and store settings require `user_confirmation`, the user's own words, which are kept in the activity log. The server can't prove a person said them, so grant `refunds:write` only to connections you trust.
+- Order timelines record the connected app for staff. Customers see only the store.
+- New scopes are off for existing partners. After ticking them, disconnect and reconnect apps that signed in with OAuth.
+- The prompts `daily_check` and `improve_products` guide common work.
+- Test with `python -m unittest tests.test_mcp_operations`.
 
 **Existing products.** Code in `app/duplicates.py`. Names are compared by the words that tell items apart, so "Cold Pressed Coconut Oil", "Coconut Oil" and "til oil" / "Gingelly (Sesame) Oil" match; "Virgin Coconut Oil" and other brands do not. When a new product matches, `create_product` saves nothing, lists the existing products and tells the agent to ask its user. The agent then updates the existing product, or repeats the call with `existing_product_decision`:
 

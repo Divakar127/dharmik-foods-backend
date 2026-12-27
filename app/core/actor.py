@@ -16,3 +16,8 @@ def acting_as(actor: str):
         yield
     finally:
         current_actor.reset(token)
+
+
+def for_customers(entry: dict) -> dict:
+    """A timeline entry or refund as customers see it: which connected app did it is staff business."""
+    return {**entry, "actor": "warehouse"} if str(entry.get("actor", "")).startswith("api:") else entry

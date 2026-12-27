@@ -27,11 +27,17 @@ SCOPES: dict[str, str] = {
     "homepage:write": "Edit homepage banners",
     "media:write": "Upload product and banner images",
     "delivery:write": "Edit delivery PIN code coverage",
-    "insights:read": "Read the sales dashboard (orders, carts, stock alerts)",
+    "insights:read": "Read sales reports and the list of work waiting (no customer details)",
     "customers:read": "Search customers, including private contact details",
+    "orders:read": "Read orders and returns, including names, phone numbers and addresses",
+    "orders:write": "Pack, ship and deliver orders, book couriers, and handle returns without refunding",
+    "refunds:write": "Cancel orders and send money back to customers",
+    "promotions:manage": "See, create and change promo codes, combo packs and gift boxes",
+    "support:manage": "Handle reviews, contact messages and back-in-stock requests, including contact details",
+    "settings:manage": "See and change cash on delivery, return window, delivery slots, loyalty points and reminders",
+    "vendors:manage": "See and update suppliers, including their contact and business details",
 }
-Scope = Literal["catalog:read", "products:write", "inventory:write", "pricing:write", "products:delete",
-                "families:write", "homepage:write", "media:write", "delivery:write", "insights:read", "customers:read"]
+Scope = Literal[tuple(SCOPES)]
 KEY_PREFIX = "dmk_"
 EMAIL = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 MAX_SIGN_IN_EMAILS = 20

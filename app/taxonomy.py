@@ -42,3 +42,16 @@ SHOPPING_DEPARTMENTS = DATA["shopping_departments"]
 def aisle_values(aisle):
     categories = next((group["categories"] for group in SHOPPING_DEPARTMENTS if group["id"] == aisle), [])
     return [value for category in categories for value in category_values(category)]
+
+
+# The shelf that compares fibre and sugar. Its earlier names still work in links and connected apps.
+FIBRE_SHELF = "High in fibre, low in sugar"
+FIBRE_SHELF_WAS = ("Sugar Smart Pantry", "Diabetes-Friendly Picks")
+# The name is a nutrition claim. FSSAI allows it from 6 g of fibre and up to 5 g of sugar in 100 g.
+MIN_FIBRE_G, MAX_SUGAR_G = 6, 5
+
+def collection_name(value):
+    return FIBRE_SHELF if value in FIBRE_SHELF_WAS else value
+
+def fits_fibre_shelf(product):
+    return float(product.get("fibre_g") or 0) >= MIN_FIBRE_G and float(product.get("sugar_g") or 0) <= MAX_SUGAR_G

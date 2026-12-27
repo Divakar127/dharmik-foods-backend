@@ -17,15 +17,15 @@ from app import duplicates
 from app import families as family_store
 from app import mongo_repository as db
 from app.schemas import ProductWrite
-from app.taxonomy import CODES, DEPARTMENTS, LEGACY_ALIASES, SHOPPING_DEPARTMENTS, canonical_category, department_for
+from app.taxonomy import CODES, DEPARTMENTS, FIBRE_SHELF, LEGACY_ALIASES, SHOPPING_DEPARTMENTS, canonical_category, department_for, fits_fibre_shelf
 
 COLLECTIONS = {
     "Everyday nourishment": "Wholesome staples for daily meals: grains, flours, pulses, oils, spices. The default for most food.",
     "Balanced eating": "Foods chosen for a balanced diet: high-fibre, protein-rich or minimally processed options.",
     "Mindful sugar": "Sweeteners and sweet foods with less refined sugar (jaggery, honey, palm sugar, low-sugar treats).",
     "Hydration": "Drinks and infusions: teas, health drinks, juices, water-based beverages.",
-    "Diabetes-Friendly Picks": "Only for foods with credible low-GI or low-sugar evidence. Do not claim this without a source; "
-                               "prefer sugar_smart=true plus glycemic_index and an HTTPS glycemic_source.",
+    FIBRE_SHELF: "Only for foods whose label shows at least 6 g of fibre and at most 5 g of sugar in 100 g. Others are kept off the "
+                 "public shelf. sugar_smart=true lists a food here and leaves its own collection unchanged. Never describe it as a food for a disease.",
     "General essentials": "Required for every non-food product (care, home, kitchen vessels, pooja, nursery). Not allowed for food.",
 }
 
@@ -66,7 +66,7 @@ FIELDS = {
         "Levels are 1-5 on the family's own scales (1-2 = low end, 3 = medium, 4-5 = high end); 0 means not set. best_for is a comma-separated list of uses.",
     "ingredients / allergens / storage / origin": "Required facts from the pack or supplier. Ask the user; never guess allergens. Use 'None' only when confirmed.",
     "nutrition (protein_g, fibre_g, sugar_g, carbohydrate_g, nutrition_basis)": "Food only, per the stated basis (default per 100 g). From the label; ask if unknown and leave at 0/null.",
-    "sugar_smart / glycemic_index / glycemic_source": "Only with evidence. A GI value needs a product-specific HTTPS source.",
+    "sugar_smart / glycemic_index / glycemic_source": "sugar_smart=true also lists a food in 'High in fibre, low in sugar'; it needs label values of at least 6 g fibre and at most 5 g sugar per 100 g. A GI value needs a product-specific HTTPS source.",
     "stock / location / best_before": "Inventory. Ask the user for opening stock and best-before; location defaults to A-01.",
     "image_url / gallery_images / image_credit / image_source": "Upload the image first (upload_image in ChatGPT, otherwise create_image_upload, or import_image_from_url for a link) and use the url it returns: it never expires. Do not use chat or file links directly, they stop working. The picture must honestly show this product and pack, and you must have the right to use it. Without an image, keep the product a draft.",
     "search_aliases": "Up to 30 alternative names shoppers type: local-language names (e.g. 'kollu' for horse gram), spellings, common terms.",
@@ -75,7 +75,7 @@ FIELDS = {
 }
 
 MUST_ASK = ["price", "stock", "ingredients", "allergens", "origin", "pack_size", "best_before",
-            "nutrition values (if the user has the label)", "any health or diabetes-friendly claim"]
+            "nutrition values (if the user has the label)", "any health or nutrition claim"]
 
 
 def _uses(value):
@@ -111,6 +111,7 @@ def guide(include_drafts=True):
             "4. Ask the user for facts you must not invent (see must_ask_user); draft the descriptive fields yourself.",
             "5. check_product_draft; fix errors, resolve warnings, ask the listed questions.",
             "6. Show the user the final product and its placement; create_product as a draft unless they ask to publish.",
+            "Later changes: edit_products with only the changed fields.",
         ],
         "departments": [{"name": group["name"], "description": group.get("description", ""),
                          "categories": [{"name": c["name"], "sku_code": c["code"], "aisle": aisles.get(c["name"], ""),
@@ -317,8 +318,8 @@ def review(product: dict, product_id: int | None = None, decision=None):
     if problem:
         errors.append(problem)
     warnings.extend(notes)
-    if department == "Food" and p["collection"] == "Diabetes-Friendly Picks" and not (p["sugar_smart"] and p["glycemic_source"]):
-        warnings.append("Diabetes-Friendly Picks should have sugar_smart=true with a glycemic_index and an HTTPS glycemic_source.")
+    if department == "Food" and (p["sugar_smart"] or p["collection"] == FIBRE_SHELF) and not fits_fibre_shelf(p):
+        warnings.append(f"{FIBRE_SHELF} needs at least 6 g of fibre and at most 5 g of sugar per 100 g on the label. This product will not show on that shelf.")
     if department == "Food" and not any((p["protein_g"], p["fibre_g"], p["sugar_g"], p["carbohydrate_g"])):
         warnings.append("No nutrition values. Ask the user for the label's values (per 100 g) if available.")
     if len(p["description"]) < 120:

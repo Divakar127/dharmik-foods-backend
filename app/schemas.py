@@ -2,17 +2,17 @@ from datetime import date
 from decimal import Decimal
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from app.taxonomy import CATEGORIES, LEGACY_ALIASES, SKU_PATTERN, department_for
+from app.taxonomy import CATEGORIES, LEGACY_ALIASES, SKU_PATTERN, collection_name, department_for
 
 Category = Literal[tuple(CATEGORIES) + tuple(LEGACY_ALIASES)]
-Collection = Literal["Everyday nourishment", "Mindful sugar", "Hydration", "Balanced eating", "Diabetes-Friendly Picks", "General essentials"]
+Collection = Literal["Everyday nourishment", "Mindful sugar", "Hydration", "Balanced eating", "High in fibre, low in sugar", "General essentials"]
 
 class ProductWrite(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, validate_default=True)
     @field_validator("collection", mode="before")
     @classmethod
     def canonical_collection(cls, value):
-        return "Diabetes-Friendly Picks" if value == "Sugar Smart Pantry" else value
+        return collection_name(value) if isinstance(value, str) else value
 
     sku: str = Field(default="", max_length=40, pattern=SKU_PATTERN)
     name: str = Field(min_length=2, max_length=120)

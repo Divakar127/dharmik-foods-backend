@@ -11,7 +11,7 @@ from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 from app.core.config import settings
 from app.schemas import ProductWrite
-from app.taxonomy import category_values, department_values, public_category_fields, aisle_values
+from app.taxonomy import category_values, department_values, public_category_fields, aisle_values, collection_name, FIBRE_SHELF, MAX_SUGAR_G, MIN_FIBRE_G
 from app.core.actor import current_actor
 
 _client = None
@@ -103,12 +103,13 @@ def attach_variants(items):
     return attach(items, siblings)
 
 @guarded
-def list_products(q="", category="", collection="", in_stock=False, sort="featured", page=1, page_size=12, staff=False, min_price=None, max_price=None, department="", aisle="", family="", brand="", origin="", preparation="", taste_notes="", best_for=""):
-    if collection == "Sugar Smart Pantry":
-        collection = "Diabetes-Friendly Picks"
+def list_products(q="", category="", collection="", in_stock=False, sort="featured", page=1, page_size=12, staff=False, min_price=None, max_price=None, department="", aisle="", family="", brand="", origin="", preparation="", taste_notes="", best_for="", status=""):
+    collection = collection_name(collection)
     query = {}
     if not staff:
         query["status"] = "published"
+    elif status:
+        query["$and"] = [{"status": status}]
     if family: query["family_slug"]=family.lower()
     for field,value in (("brand",brand),("origin",origin),("preparation",preparation),("taste_notes",taste_notes),("best_for",best_for)):
         if value: query[field] = {"$regex":"^"+re.escape(value)+"$","$options":"i"}
@@ -122,8 +123,11 @@ def list_products(q="", category="", collection="", in_stock=False, sort="featur
         values = department_values(department)
         query["category"] = {"$in": [value for value in (category_values(category) if category else values) if value in values]}
     if collection:
-        if collection == "Diabetes-Friendly Picks":
+        if collection == FIBRE_SHELF:
             query["$or"] = [{"sugar_smart": True}, {"collection": collection}]
+            if not staff:
+                grams = lambda field: {"$convert": {"input": "$" + field, "to": "double", "onError": 0, "onNull": 0}}
+                query["$expr"] = {"$and": [{"$gte": [grams("fibre_g"), MIN_FIBRE_G]}, {"$lte": [grams("sugar_g"), MAX_SUGAR_G]}]}
             query.setdefault("$and", []).append({"category": {"$nin": department_values("Non-food")}})
         elif collection == "General essentials":
             query.setdefault("$and", []).append({"category": {"$in": department_values("Non-food")}})
@@ -236,8 +240,8 @@ def list_inventory():
     return [dict(product_id=p["_id"], sku=p["sku"], product_name=p["name"], quantity=p["stock"], location=p["location"], best_before=p.get("best_before")) for p in collection("products").find().sort("_id", 1)]
 
 @guarded
-def list_audit():
-    return [{"id": p["_id"], "product_id": p["product_id"], "action": p["action"], "at": p["at"].isoformat(), "actor": p.get("actor", "warehouse")} for p in collection("audit").find().sort("_id", -1).limit(100)]
+def list_audit(product_id=None):
+    return [{"id": p["_id"], "product_id": p["product_id"], "action": p["action"], "at": p["at"].isoformat(), "actor": p.get("actor", "warehouse")} for p in collection("audit").find({"product_id": product_id} if product_id else {}).sort("_id", -1).limit(100)]
 
 @guarded
 def health():

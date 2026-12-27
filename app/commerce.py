@@ -434,13 +434,15 @@ def iso(value):
 
 def present_order(order, staff=False):
     from app import fulfillment
+    from app.core.actor import for_customers
+    seen = (lambda entry: entry) if staff else for_customers
     view = {k: v for k, v in order.items() if staff or k not in HIDDEN}
     view.pop("_id", None)
     for key in ("paid_at", "delivered_at", "cancelled_at", "shipped_at"):
         if view.get(key):
             view[key] = iso(view[key])
-    view["events"] = [{**e, "at": iso(e["at"])} for e in order.get("events", [])]
-    view["refunds"] = [{k: iso(v) for k, v in r.items()} for r in order.get("refunds", [])]
+    view["events"] = [{**seen(e), "at": iso(e["at"])} for e in order.get("events", [])]
+    view["refunds"] = [{k: iso(v) for k, v in seen(r).items()} for r in order.get("refunds", [])]
     if view.get("shipment"):
         view["shipment"] = {**view["shipment"], "activities": [{**a, "at": iso(a.get("at"))} for a in view["shipment"].get("activities", [])],
             "created_at": iso(view["shipment"].get("created_at"))}

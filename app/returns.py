@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from app import commerce, mongo_repository as db
+from app.core.actor import current_actor, for_customers
 
 Reason = Literal["damaged", "wrong_item", "expired", "quality", "missing_item", "other"]
 REASONS = {"damaged": "Arrived damaged", "wrong_item": "Wrong item sent", "expired": "Expired or near expiry",
@@ -61,7 +62,7 @@ def present(doc, staff=False):
         "status": doc["status"], "reason": doc["reason"], "reason_label": REASONS[doc["reason"]], "details": doc["details"],
         "resolution": doc["resolution"], "items": doc["items"], "refund_amount": doc["refund_amount"],
         "created_at": iso(doc["created_at"]), "replacement_order_number": doc.get("replacement_order_number", ""),
-        "events": [{**e, "at": iso(e["at"])} for e in doc.get("events", [])]}
+        "events": [{**(e if staff else for_customers(e)), "at": iso(e["at"])} for e in doc.get("events", [])]}
     if staff:
         view.update(customer=doc.get("customer", {}), payment_method=doc.get("payment_method", "online"),
             next_actions=sorted(NEXT[doc["status"]]), restocked=doc.get("restocked", False))
@@ -152,7 +153,7 @@ def replacement_order(order, ret, session):
         **({"gift": order["gift"]} if order.get("gift") else {}),
         "document_type": "replacement_order", "replacement_for": {"order_id": order["_id"], "order_number": order["number"], "return_number": ret["number"]},
         "billing_note": f"Free replacement for {order['number']} (return {ret['number']}).",
-        "events": [{"at": commerce.now(), "status": "processing", "note": f"Replacement for return {ret['number']}", "actor": "warehouse"}]}, session=session)
+        "events": [{"at": commerce.now(), "status": "processing", "note": f"Replacement for return {ret['number']}", "actor": current_actor.get()}]}, session=session)
     return ident, number
 
 
@@ -186,7 +187,7 @@ def act(return_id, body: ReturnAction):
             note = note or ("Goods received and restocked" if body.restock else "Goods received, not restocked")
         elif body.action == "refund":
             amount = body.refund_amount or Decimal(ret["refund_amount"])
-            refund = refunds.record(order["_id"], amount, f"Return {ret['number']}", "warehouse", session, return_id=return_id, reference=body.reference)
+            refund = refunds.record(order["_id"], amount, f"Return {ret['number']}", current_actor.get(), session, return_id=return_id, reference=body.reference)
             if refund and refund["method"] == "razorpay":
                 pending_refund.append(refund["id"])
             ret["refund_amount"] = refunds.money(amount)
@@ -198,10 +199,10 @@ def act(return_id, body: ReturnAction):
             status = "replaced"
             note = note or f"Replacement order {number} created"
         ret["status"] = status
-        ret.setdefault("events", []).append({"at": commerce.now(), "status": status, "note": note, "actor": "warehouse"})
+        ret.setdefault("events", []).append({"at": commerce.now(), "status": status, "note": note, "actor": current_actor.get()})
         db.collection("returns").replace_one({"_id": return_id}, ret, session=session)
         db.collection("orders").update_one({"_id": order["_id"]}, {"$push": {"events": {"at": commerce.now(), "status": "return_" + status,
-            "note": f"Return {ret['number']}: {note or status}", "actor": "warehouse"}}}, session=session)
+            "note": f"Return {ret['number']}: {note or status}", "actor": current_actor.get()}}}, session=session)
         return ret
     ret = db.transaction(commit)
     for refund_id in pending_refund:

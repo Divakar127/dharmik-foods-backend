@@ -50,7 +50,7 @@ class TaxonomyTests(unittest.TestCase):
 
     def test_nonfood_rejects_dietary_claims(self):
         body = {**self.product(), "sku": "", "category": "Beauty care", "collection": "General essentials"}
-        for changes in ({"collection": "Diabetes-Friendly Picks"}, {"sugar_smart": True}, {"protein_g": "2"}, {"glycemic_index": 30, "glycemic_source": "https://example.com/evidence"}):
+        for changes in ({"collection": "High in fibre, low in sugar"}, {"collection": "Diabetes-Friendly Picks"}, {"sugar_smart": True}, {"protein_g": "2"}, {"glycemic_index": 30, "glycemic_source": "https://example.com/evidence"}):
             self.assertEqual(self.call("/warehouse/products", "POST", {**body, **changes}, True)[0], 422)
 
     def test_shopping_departments_filter_before_pagination_and_keep_legacy_skus(self):

@@ -8,7 +8,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from app.core.config import settings
 from app.data import seed_products
-from app.taxonomy import canonical_category, department_for, public_category_fields, aisle_values
+from app.taxonomy import canonical_category, department_for, public_category_fields, aisle_values, collection_name, fits_fibre_shelf, FIBRE_SHELF
 
 @contextmanager
 def connection():
@@ -53,8 +53,7 @@ def get_product(product_id, staff=False):
     return result
 
 def list_products(q="", category="", collection="", in_stock=False, sort="featured", page=1, page_size=12, staff=False, min_price=None, max_price=None, department="", aisle="", family="", brand="", origin="", preparation="", taste_notes="", best_for=""):
-    if collection == "Sugar Smart Pantry":
-        collection = "Diabetes-Friendly Picks"
+    collection = collection_name(collection)
     with connection() as db:
         items = [decode(row) for row in db.execute("SELECT * FROM products ORDER BY id")]
     siblings = [p for p in items if p["status"] == "published"]
@@ -77,7 +76,7 @@ def list_products(q="", category="", collection="", in_stock=False, sort="featur
     if department:
         items = [p for p in items if department_for(p["category"]) == department]
     if collection:
-        items = [p for p in items if (p.get("sugar_smart") or p["collection"] == collection) and department_for(p["category"]) == "Food"] if collection == "Diabetes-Friendly Picks" else [p for p in items if p["collection"] == collection]
+        items = [p for p in items if (p.get("sugar_smart") or p["collection"] == collection) and department_for(p["category"]) == "Food" and (staff or fits_fibre_shelf(p))] if collection == FIBRE_SHELF else [p for p in items if p["collection"] == collection]
     if in_stock:
         items = [p for p in items if p["available"]]
     if sort == "price-asc":

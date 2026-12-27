@@ -15,6 +15,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app import commerce, mongo_repository as db
+from app.core.actor import current_actor
 
 TRANSITIONS = {
     "on_hold": {"cancelled"},
@@ -155,14 +156,14 @@ def submit_refunds(order_id, refund_ids):
 
 
 @db.guarded
-def transition(order_id, body: Transition, actor="warehouse"):
+def transition(order_id, body: Transition):
     def commit(session):
         order = db.collection("orders").find_one({"_id": order_id}, session=session)
         if not order:
             raise HTTPException(404, "Order not found")
         if order["fulfillment_status"] != body.from_status:
             raise HTTPException(409, f"This order is now {LABELS.get(order['fulfillment_status'], order['fulfillment_status']).lower()}. Reload it before changing it.")
-        return apply(order, body.to, body.note, actor, session, body.restock)
+        return apply(order, body.to, body.note, current_actor.get(), session, body.restock)
     submit_refunds(order_id, db.transaction(commit))
     return staff_order(order_id)
 
@@ -222,8 +223,8 @@ def create_shipment(order_id, body: ShipmentCreate):
             raise HTTPException(409, "This order changed while the shipment was being created. Check it in the courier panel.")
         current["shipment"] = shipment
         if current["fulfillment_status"] == "processing":
-            apply(current, "packed", "Packed", "warehouse", session)
-        return apply(current, "shipped", f"Handed to {shipment['courier']} · AWB {shipment['tracking_number']}", "warehouse", session)
+            apply(current, "packed", "Packed", current_actor.get(), session)
+        return apply(current, "shipped", f"Handed to {shipment['courier']} · AWB {shipment['tracking_number']}", current_actor.get(), session)
     db.transaction(commit)
     return staff_order(order_id)
 
@@ -277,7 +278,7 @@ def courier_webhook(payload):
 @db.guarded
 def staff_refund(order_id, body: RefundCreate):
     from app import refunds
-    refund = db.transaction(lambda session: refunds.record(order_id, body.amount, body.reason, "warehouse", session, reference=body.reference))
+    refund = db.transaction(lambda session: refunds.record(order_id, body.amount, body.reason, current_actor.get(), session, reference=body.reference))
     if refund and refund["method"] == "razorpay":
         refunds.submit(order_id, refund["id"])
     return staff_order(order_id)
