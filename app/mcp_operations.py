@@ -148,6 +148,7 @@ GAPS = {
     "no_image": "No product image",
     "short_description": "Description under 120 characters",
     "no_search_names": "No search_aliases (local-language names and spellings)",
+    "no_highlights": "No good_points or avoid_points written (the store still shows what it can read from the label)",
     "no_nutrition": "Food without any nutrition values",
     "no_best_before": "Food in stock without a best-before date",
     "live_but_sold_out": "Published with no stock",
@@ -159,7 +160,7 @@ def catalog_gaps() -> dict:
     from app.taxonomy import department_for
     found: dict[str, list[int]] = {key: [] for key in GAPS}
     names, total = {}, 0
-    for p in db.collection("products").find({}, {"name": 1, "description": 1, "ingredients": 1, "origin": 1, "image_url": 1, "search_aliases": 1, "category": 1,
+    for p in db.collection("products").find({}, {"name": 1, "description": 1, "ingredients": 1, "origin": 1, "image_url": 1, "search_aliases": 1, "category": 1, "good_points": 1, "avoid_points": 1,
                                                  "stock": 1, "best_before": 1, "status": 1, "protein_g": 1, "fibre_g": 1, "sugar_g": 1, "carbohydrate_g": 1}).sort("_id", 1):
         total += 1
         food = department_for(p["category"]) == "Food"
@@ -169,6 +170,7 @@ def catalog_gaps() -> dict:
             "no_image": not p.get("image_url"),
             "short_description": len(p.get("description") or "") < 120,
             "no_search_names": not p.get("search_aliases"),
+            "no_highlights": not p.get("good_points") and not p.get("avoid_points"),
             "no_nutrition": food and not any(float(p.get(key) or 0) for key in ("protein_g", "fibre_g", "sugar_g", "carbohydrate_g")),
             "no_best_before": food and p.get("stock", 0) > 0 and not p.get("best_before"),
             "live_but_sold_out": p.get("status") == "published" and p.get("stock", 0) <= 0,
@@ -300,7 +302,7 @@ def register(server, run, current_principal):  # noqa: C901 - one flat list of t
     @server.tool(annotations=REPLACE, scope=("products:write", "inventory:write", "pricing:write"))
     async def edit_products(edits: Annotated[list[ProductEdit], Field(min_length=1, max_length=MAX_EDITS)]) -> dict:
         """The quickest way to change products: send only the fields to change, for 1-25 products at once. Everything else stays as
-        it is. Use it for text, images, prices, stock, publishing or hiding (status), families and search names. Each edit needs the
+        it is. Use it for text, highlights (good_points, avoid_points, how_to_use: send the full list, it replaces the old one), images, prices, stock, publishing or hiding (status), families and search names. Each edit needs the
         version from list_catalog_products or get_catalog_product. Edits are independent: the result says which were saved and why
         others were not. Null clears an optional value such as compare_at_price or best_before. products:write covers every field;
         without it, stock-only edits need inventory:write and price-only edits pricing:write."""
@@ -313,7 +315,7 @@ def register(server, run, current_principal):  # noqa: C901 - one flat list of t
 
     @server.tool(annotations=READ, scope="catalog:read")
     async def find_catalog_gaps() -> dict:
-        """Find products that need work: placeholder text, no image, short description, no search names, missing nutrition or
+        """Find products that need work: placeholder text, no image, short description, no search names, no highlights, missing nutrition or
         best-before, or live but sold out. Returns product ids per issue. Fix them with edit_products, asking the user for facts
         you cannot know. Needs catalog:read."""
         return await run("find_catalog_gaps", "catalog:read", catalog_gaps)
@@ -638,5 +640,6 @@ def register(server, run, current_principal):  # noqa: C901 - one flat list of t
                 "1. Call find_catalog_gaps and pick the live products with the most issues.\n"
                 "2. Read each with get_catalog_product. Draft better descriptions and search_aliases (Tamil and common spellings) from facts already "
                 "there. Remove placeholder wording only once the user has confirmed the real origin, ingredients, allergens and nutrition.\n"
-                "3. Show the user old and new text side by side.\n"
-                "4. After they agree, save them together with edit_products, then report what was saved and what still needs a fact or photo.")
+                "3. Suggest good_points, avoid_points and how_to_use the same way. Ask the user who should avoid the product; never guess warnings or claims.\n"
+                "4. Show the user old and new text side by side.\n"
+                "5. After they agree, save them together with edit_products, then report what was saved and what still needs a fact or photo.")

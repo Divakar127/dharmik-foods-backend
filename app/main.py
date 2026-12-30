@@ -8,6 +8,7 @@ from app.core.config import settings
 from app import repository
 from app.routers import inventory, products, commerce, experience, enquiries, families, vendors, operations, api_clients as api_clients_router
 from app.routers import media_upload as media_upload_router
+from app.routers import product_guides as product_guides_router
 from app import storefront_sync
 from fastapi.staticfiles import StaticFiles
 from app.experience import UPLOAD_DIR
@@ -32,8 +33,8 @@ async def lifespan(app):
         initialize_partner_oauth()
         from app.media_upload import initialize as initialize_media_upload
         initialize_media_upload()
-        from app import lots, coupons, combos, returns, reviews, loyalty, slots, reminders, order_emails, restock
-        for module in (lots, coupons, combos, returns, reviews, loyalty, slots, reminders, order_emails, restock):
+        from app import lots, coupons, combos, returns, reviews, loyalty, slots, reminders, order_emails, restock, product_guides
+        for module in (lots, coupons, combos, returns, reviews, loyalty, slots, reminders, order_emails, restock, product_guides):
             module.initialize()
     async with AsyncExitStack() as stack:
         if settings.database_backend == "mongodb":
@@ -105,6 +106,7 @@ app.include_router(vendors.router, prefix="/api/v1")
 app.include_router(operations.router, prefix="/api/v1")
 app.include_router(api_clients_router.router, prefix="/api/v1")
 app.include_router(media_upload_router.router, prefix="/api/v1")
+app.include_router(product_guides_router.router, prefix="/api/v1")
 
 # Partner agents: remote MCP at /mcp (and its /.well-known metadata). Mounted last so
 # every API route above takes precedence.

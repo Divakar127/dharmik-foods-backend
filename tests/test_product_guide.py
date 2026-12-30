@@ -103,6 +103,42 @@ class ProductGuideTests(base.RemoteMCPTests):
             denied = await session.call_tool("catalog_guide", {})
             self.assertTrue(denied.is_error)
 
+    @live
+    async def test_highlights_are_written_checked_and_public(self):
+        client, key = await self.new_client(["catalog:read", "products:write"])
+        plain = dict(family_slug="", variety_name="", brand="", name="QA highlight honey")
+        async with self.connect(key["key"]) as session:
+            guide = payload(await session.call_tool("catalog_guide", {}))
+            self.assertTrue({"good_points", "avoid_points", "how_to_use"} <= set(guide["fields"]))
+            review = payload(await session.call_tool("check_product_draft", {"product": self.draft(**plain)}))
+            self.assertTrue(any("12 months" in w for w in review["warnings"]), review["warnings"])
+
+            points = {"good_points": [{"icon": "pure", "title": "Nothing added"}], "avoid_points": [{"icon": "baby", "title": "Not for newborns", "detail": "Do not give to babies below 12 months."}]}
+            made = await session.call_tool("create_product", {"product": self.draft(**plain, **points, how_to_use="Stir into warm milk.", status="published", stock=3, image_url="https://example.com/honey.webp")})
+            self.assertFalse(made.is_error, error_text(made))
+            product = payload(made)
+
+            def edit(version, changes):
+                return session.call_tool("edit_products", {"edits": [{"product_id": product["id"], "version": version, "changes": changes}]})
+            claim = await edit(product["version"], {"good_points": [{"title": "Cures diabetes"}]})
+            self.assertTrue(claim.is_error)
+            self.assertIn("illness", error_text(claim))
+            icon = await edit(product["version"], {"good_points": [{"icon": "rocket", "title": "Fast"}]})
+            self.assertTrue(icon.is_error)
+            saved = await edit(product["version"], {"good_points": [{"icon": "energy", "title": "Quick energy"}]})
+            self.assertFalse(saved.is_error, error_text(saved))
+
+            # Other changes leave the highlights alone, and shoppers get them.
+            current = payload(await session.call_tool("get_catalog_product", {"product_id": product["id"]}))
+            priced = await edit(current["version"], {"price": "455"})
+            self.assertFalse(priced.is_error, error_text(priced))
+            shown = payload(await session.call_tool("get_product", {"product_id": product["id"]}))
+            self.assertEqual(shown["good_points"], [{"icon": "energy", "title": "Quick energy", "detail": ""}])
+            self.assertEqual(shown["avoid_points"][0]["icon"], "baby")
+            self.assertEqual(shown["how_to_use"], "Stir into warm milk.")
+            gaps = payload(await session.call_tool("find_catalog_gaps", {}))
+            self.assertNotIn(product["id"], [ident for i in gaps["issues"] if i["issue"] == "no_highlights" for ident in i["product_ids"]])
+
 
 if __name__ == "__main__":
     unittest.main()

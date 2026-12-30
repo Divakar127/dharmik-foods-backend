@@ -2,7 +2,7 @@ from decimal import Decimal
 from typing import Literal
 from fastapi import APIRouter, Depends, Query, Response, HTTPException
 from app import repository
-from app.schemas import Product, ProductPage, ProductWrite, ProductUpdate, Category, Collection
+from app.schemas import Product, ProductDetail, ProductPage, ProductWrite, ProductUpdate, Category, Collection
 from app.security import require_staff
 from app.taxonomy import CATEGORIES, DEPARTMENTS, SHOPPING_DEPARTMENTS
 
@@ -53,10 +53,14 @@ def products(params: dict = Depends(filters)):
     with_ratings(with_family(page["items"]))
     return page
 
-@router.get("/products/{product_id}", response_model=Product)
+@router.get("/products/{product_id}", response_model=ProductDetail)
 def product(product_id: int):
     item = repository.get_product(product_id)
     with_ratings(with_family([item]))
+    from app.core.config import settings
+    if settings.database_backend == "mongodb":
+        from app import product_guides
+        product_guides.attach(item)
     return item
 
 staff = APIRouter(prefix="/warehouse", tags=["Warehouse"], dependencies=[Depends(require_staff)])

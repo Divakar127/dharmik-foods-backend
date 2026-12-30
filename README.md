@@ -193,6 +193,7 @@ A hosted server (HTTPS `PUBLIC_API_URL`) refuses these uploads until `MEDIA_STOR
   - every family and its lens (spectrum bar, grid map, table, plot, tiles, tabs, use chips) and the fields each lens reads;
   - what every field means;
   - the facts an agent must ask a person for instead of inventing: price, stock, ingredients, allergens, origin, best-before, health claims.
+- Highlights on the product page are product fields: `good_points` and `avoid_points` (up to 6 of `{icon, title, detail}`), `how_to_use`, and `auto_good_points`. `create_product`, `edit_products` and `check_product_draft` accept them. The store adds more from the label by itself (`src/shared/product-highlights.ts`, identical in the storefront and warehouse). Icon names are `PointIcon` in `app/schemas.py`.
 - `get_family_profile` returns, for one family:
   - its two 1–5 scales in the family's own words (for example `flavour_level` = Taste, Light → Bold);
   - its grid fields and the fields a new variety must set;

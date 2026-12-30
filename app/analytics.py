@@ -101,8 +101,9 @@ def report(days=30):
 @db.guarded
 def attention():
     """Counts for the warehouse navigation badges."""
-    from app import lots
-    return {"orders_to_ship": db.collection("orders").count_documents({"fulfillment_status": {"$in": ["processing", "packed", "review_required"]}}),
+    from app import lots, product_guides
+    return {"guides_review": product_guides.waiting(),
+        "orders_to_ship": db.collection("orders").count_documents({"fulfillment_status": {"$in": ["processing", "packed", "review_required"]}}),
         "returns_open": db.collection("returns").count_documents({"status": {"$in": ["requested", "approved", "received"]}}),
         "reviews_pending": db.collection("reviews").count_documents({"status": "pending"}),
         "stock_alerts": lots.alerts()["count"]}

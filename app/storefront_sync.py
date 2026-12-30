@@ -67,4 +67,8 @@ PUBLISHED_PATHS = ("products", "families", "homepage", "theme", "delivery", "com
 def affects_storefront(method: str, path: str, status: int) -> bool:
     if method in {"GET", "HEAD", "OPTIONS"} or status >= 400 or not path.startswith(WAREHOUSE_PREFIX):
         return False
-    return path[len(WAREHOUSE_PREFIX):].split("/", 1)[0] in PUBLISHED_PATHS
+    route = path[len(WAREHOUSE_PREFIX):].strip("/").split("/")
+    # A guide's drafts stay in the warehouse; only approving one or taking it down changes the store.
+    if route[0] == "guides":
+        return route[-1] in ("approve", "take-down")
+    return route[0] in PUBLISHED_PATHS

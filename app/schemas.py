@@ -2,10 +2,22 @@ from datetime import date
 from decimal import Decimal
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from app.claims import MEDICAL
 from app.taxonomy import CATEGORIES, LEGACY_ALIASES, SKU_PATTERN, collection_name, department_for
 
 Category = Literal[tuple(CATEGORIES) + tuple(LEGACY_ALIASES)]
 Collection = Literal["Everyday nourishment", "Mindful sugar", "Hydration", "Balanced eating", "High in fibre, low in sugar", "General essentials"]
+
+# The storefront and warehouse draw these (src/shared/highlight-icon.tsx in both apps); keep the three lists the same.
+PointIcon = Literal["protein", "fibre", "sugar", "energy", "bone", "baby", "person", "allergen", "wheat", "nut", "egg", "milk", "traces", "ask",
+                    "medicine", "avoid", "sprout", "press", "origin", "flower", "pure", "ready", "water", "heat", "cold", "time", "check"]
+
+class ProductPoint(BaseModel):
+    """One highlighted line on the product page: an icon, a few words, and an optional sentence that explains it."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    icon: PointIcon = "check"
+    title: str = Field(min_length=2, max_length=40)
+    detail: str = Field(default="", max_length=200)
 
 class ProductWrite(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, validate_default=True)
@@ -17,6 +29,10 @@ class ProductWrite(BaseModel):
     sku: str = Field(default="", max_length=40, pattern=SKU_PATTERN)
     name: str = Field(min_length=2, max_length=120)
     description: str = Field(min_length=10, max_length=3000)
+    good_points: list[ProductPoint] = Field(default_factory=list, max_length=6)
+    avoid_points: list[ProductPoint] = Field(default_factory=list, max_length=6)
+    auto_good_points: bool = True
+    how_to_use: str = Field(default="", max_length=1000)
     price: Decimal = Field(gt=0, le=1000000, decimal_places=2)
     compare_at_price: Decimal | None = Field(default=None, gt=0, le=1000000, decimal_places=2)
     badge_text: str = Field(default="", max_length=32)
@@ -77,6 +93,22 @@ class ProductWrite(BaseModel):
     @classmethod
     def normalized_sku(cls, value):
         return value.strip().upper() if isinstance(value, str) else value
+
+    @field_validator("good_points")
+    @classmethod
+    def honest_points(cls, points):
+        for point in points:
+            if word := MEDICAL.search(f"{point.title} {point.detail}"):
+                raise ValueError(f"Take out \u201c{word.group(0)}\u201d. A food can't be described as treating or preventing an illness")
+        return points
+
+    @field_validator("good_points", "avoid_points")
+    @classmethod
+    def distinct_points(cls, points):
+        titles = [point.title.casefold() for point in points]
+        if len(titles) != len(set(titles)):
+            raise ValueError("Two points have the same title")
+        return points
 
     @field_validator("image_source", "glycemic_source")
     @classmethod
@@ -158,6 +190,10 @@ class Product(ProductOption):
     variants: list[ProductOption] = Field(default_factory=list, max_length=24)
     family_name: str = ""
     family_variety_count: int = 0
+
+class ProductDetail(Product):
+    """One product as shoppers open it, with its approved guide (see app/product_guides.py)."""
+    guide: dict | None = None
 
 class ProductPage(BaseModel):
     items: list[Product]

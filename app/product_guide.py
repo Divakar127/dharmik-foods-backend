@@ -54,6 +54,13 @@ AXIS_FIELD = {"variety_group": "variety_group", "preparation": "preparation", "b
 FIELDS = {
     "name": "Shopper-facing name, e.g. 'Organic Kashmiri Saffron Honey'. For family products, the family and variety are shown separately, so keep it specific.",
     "description": "10-3000 characters of honest, specific copy: what it is, taste/texture, how to use it, what makes it different. Write it yourself from facts you have; never invent certifications, health claims or awards.",
+    "good_points": "Up to 6 highlights shown with icons beside the price and in 'Good to know', e.g. {icon: 'protein', title: 'High protein', detail: '21 g in every 100 g.'}. "
+        "title is 2-40 characters, detail is optional (200). Only facts from the label or the user; words about treating or preventing an illness are refused. "
+        "Do not repeat what the store already adds by itself: protein, fibre and low sugar from the nutrition values, and words in the description such as sprouted, cold pressed or ready to eat.",
+    "avoid_points": "Up to 6 warnings shown with icons in 'Be careful': who should avoid it and what not to do, e.g. {icon: 'baby', title: 'Not for newborns', detail: 'Do not give to babies below 12 months.'}. "
+        "Ask the user or copy the pack; never guess. The store already adds declared allergens, traces, high sugar and 'babies below 12 months' from allergens, description and nutrition.",
+    "auto_good_points": "true (default) lets the store add good points from the label. false shows only good_points. Warnings from the label always show.",
+    "how_to_use": "How to prepare, serve or eat it, up to 1000 characters. Shown as its own row, so keep it out of the description. Empty: the store picks such sentences out of the description.",
     "price / compare_at_price": "Selling price in INR. compare_at_price (optional) must be higher; it shows a discount. Ask the user; never guess.",
     "category": "One category from catalog_guide. It decides the department, the shopper aisle and the SKU code. Family products must use the family's category.",
     "collection": "See collections. Non-food must use 'General essentials'.",
@@ -75,7 +82,7 @@ FIELDS = {
 }
 
 MUST_ASK = ["price", "stock", "ingredients", "allergens", "origin", "pack_size", "best_before",
-            "nutrition values (if the user has the label)", "any health or nutrition claim"]
+            "nutrition values (if the user has the label)", "any health or nutrition claim", "who should avoid it (avoid_points)"]
 
 
 def _uses(value):
@@ -326,6 +333,10 @@ def review(product: dict, product_id: int | None = None, decision=None):
         warnings.append("Description is short; describe taste or texture, how to use it, and what sets it apart (from facts you have).")
     if not p["image_url"]:
         (errors if p["status"] == "published" else warnings).append("No image: a product without an image should stay a draft.")
+    if department == "Food" and "honey" in p["name"].casefold() and "12 months" not in " ".join([p["allergens"], p["description"], *(f"{x['title']} {x['detail']}" for x in p["avoid_points"])]):
+        warnings.append("Honey is not safe for babies below 12 months. Check the pack with the user and add it to avoid_points.")
+    if not p["avoid_points"] and not p["good_points"]:
+        warnings.append("No good_points or avoid_points. Ask the user what is special about it and who should avoid it, unless the label facts already cover it.")
     if not p["search_aliases"]:
         warnings.append("Add search_aliases: local-language names and spellings shoppers might type.")
     if p["status"] == "published" and p["stock"] == 0:
