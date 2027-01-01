@@ -1,6 +1,7 @@
 """Transactional catalog boundary, reusable by future MCP adapters."""
 import json
 import sqlite3
+from collections import Counter
 from decimal import Decimal
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
@@ -52,7 +53,10 @@ def get_product(product_id, staff=False):
         return attach([result], siblings)[0]
     return result
 
-def list_products(q="", category="", collection="", in_stock=False, sort="featured", page=1, page_size=12, staff=False, min_price=None, max_price=None, department="", aisle="", family="", brand="", origin="", preparation="", taste_notes="", best_for=""):
+def category_counts(**filters):
+    return list_products(**filters, count_categories=True)
+
+def list_products(q="", category="", collection="", in_stock=False, sort="featured", page=1, page_size=12, staff=False, min_price=None, max_price=None, department="", aisle="", family="", brand="", origin="", preparation="", taste_notes="", best_for="", count_categories=False):
     collection = collection_name(collection)
     with connection() as db:
         items = [decode(row) for row in db.execute("SELECT * FROM products ORDER BY id")]
@@ -92,6 +96,9 @@ def list_products(q="", category="", collection="", in_stock=False, sort="featur
         if sort == "price-asc": items.sort(key=lambda p: Decimal(p["price"]))
         elif sort == "price-desc": items.sort(key=lambda p: Decimal(p["price"]), reverse=True)
         elif sort == "name": items.sort(key=lambda p: p["name"].casefold())
+    if count_categories:
+        counts = Counter(p["category"] for p in items)
+        return [{"name": name, "count": count} for name, count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))]
     total = len(items)
     selected = items[(page-1)*page_size:page*page_size]
     if not staff:

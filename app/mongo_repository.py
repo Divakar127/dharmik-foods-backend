@@ -1,5 +1,6 @@
 """MongoDB persistence scoped exclusively to the DharmicFoods database."""
 import re
+from collections import Counter
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from functools import wraps
@@ -11,7 +12,7 @@ from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 from app.core.config import settings
 from app.schemas import ProductWrite
-from app.taxonomy import category_values, department_values, public_category_fields, aisle_values, collection_name, FIBRE_SHELF, MAX_SUGAR_G, MIN_FIBRE_G
+from app.taxonomy import canonical_category, category_values, department_values, public_category_fields, aisle_values, collection_name, FIBRE_SHELF, MAX_SUGAR_G, MIN_FIBRE_G
 from app.core.actor import current_actor
 
 _client = None
@@ -103,7 +104,18 @@ def attach_variants(items):
     return attach(items, siblings)
 
 @guarded
-def list_products(q="", category="", collection="", in_stock=False, sort="featured", page=1, page_size=12, staff=False, min_price=None, max_price=None, department="", aisle="", family="", brand="", origin="", preparation="", taste_notes="", best_for="", status=""):
+def category_counts(**filters):
+    """Published products in each category, counted as the catalog lists them: one per product, not per pack."""
+    return list_products(**filters, count_categories=True)
+
+def tally(counts):
+    totals = Counter()
+    for name, count in counts.items():
+        totals[canonical_category(name)] += count
+    return [{"name": name, "count": count} for name, count in sorted(totals.items(), key=lambda item: (-item[1], item[0]))]
+
+@guarded
+def list_products(q="", category="", collection="", in_stock=False, sort="featured", page=1, page_size=12, staff=False, min_price=None, max_price=None, department="", aisle="", family="", brand="", origin="", preparation="", taste_notes="", best_for="", status="", count_categories=False):
     collection = collection_name(collection)
     query = {}
     if not staff:
@@ -158,8 +170,15 @@ def list_products(q="", category="", collection="", in_stock=False, sort="featur
         if not staff:
             from app.varieties import representatives
             matches = representatives(matches)
+        if count_categories:
+            return tally(Counter(p["category"] for p in matches))
         selected = [decode(doc) for doc in matches[(page-1)*page_size:page*page_size]]
         return {"items": selected if staff else attach_variants(selected), "total": len(matches), "page": page, "page_size": page_size, "search_suggestions": names}
+    if count_categories:
+        groups = products.aggregate([{"$match": query}, {"$group": {"_id": {"$cond": [
+            {"$ne": [{"$ifNull": ["$variant_group", ""]}, ""]}, {"$concat": ["family:", "$variant_group"]}, {"$concat": ["sku:", {"$toString": "$_id"}]}]},
+            "category": {"$first": "$category"}}}, {"$sortByCount": "$category"}])
+        return tally({group["_id"]: group["count"] for group in groups})
     if not staff:
         # Group before pagination, while each option remains a separately stocked SKU.
         pipeline = [{"$match": query}, {"$addFields": {"_variant_available": {"$and": [

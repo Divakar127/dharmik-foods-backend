@@ -53,6 +53,11 @@ def products(params: dict = Depends(filters)):
     with_ratings(with_family(page["items"]))
     return page
 
+@router.get("/products/categories")
+def product_categories(params: dict = Depends(filters)):
+    """Categories with something to show for these filters, largest first."""
+    return {"items": repository.category_counts(**{key: value for key, value in params.items() if key not in ("sort", "page", "page_size")})}
+
 @router.get("/products/{product_id}", response_model=ProductDetail)
 def product(product_id: int):
     item = repository.get_product(product_id)

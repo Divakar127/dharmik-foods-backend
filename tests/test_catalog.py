@@ -10,6 +10,7 @@ import tempfile
 import time
 import unittest
 from urllib.error import HTTPError
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 class CatalogTests(unittest.TestCase):
@@ -57,6 +58,15 @@ class CatalogTests(unittest.TestCase):
 
     def product(self, sku="DF-GRM-900001"):
         return dict(sku=sku, name="Test food", description="Food for the regression test.", price="120.50", category="Grains & millets", collection="Balanced eating", pack_size="500 g", ingredients="Oats", allergens="Contains oats", storage="Cool and dry", origin="India", stock=4)
+
+    def test_category_counts_match_the_catalog(self):
+        for query in ("", "in_stock=true", "q=oats"):
+            status, result = self.call("/products/categories?" + query)
+            self.assertEqual(status, 200)
+            self.assertEqual(sum(item["count"] for item in result["items"]), self.call("/products?" + query)[1]["total"], query)
+            self.assertEqual([item["count"] for item in result["items"]], sorted((item["count"] for item in result["items"]), reverse=True))
+            for item in result["items"]:
+                self.assertEqual(self.call("/products?" + query + "&" + urlencode({"category": item["name"]}))[1]["total"], item["count"], item)
 
     def test_price_ranges_are_inclusive_and_apply_before_pagination(self):
         from decimal import Decimal

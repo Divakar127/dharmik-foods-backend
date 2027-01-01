@@ -6,7 +6,7 @@ regression tests; a MongoDB failure never silently switches storage engines.
 from app.core.config import settings
 
 if settings.database_backend == "sqlite":
-    from app.sqlite_repository import initialize, get_product, list_products, write_product, delete_product
+    from app.sqlite_repository import initialize, get_product, list_products, category_counts, write_product, delete_product
     from app import sqlite_repository as adapter
 
     def list_inventory():
@@ -30,4 +30,4 @@ if settings.database_backend == "sqlite":
     def close():
         pass
 else:
-    from app.mongo_repository import initialize, get_product, list_products, write_product, delete_product, list_inventory, list_audit, health, close, get_about
+    from app.mongo_repository import initialize, get_product, list_products, category_counts, write_product, delete_product, list_inventory, list_audit, health, close, get_about
